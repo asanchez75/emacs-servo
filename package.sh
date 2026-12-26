@@ -17,7 +17,7 @@ done
 
 rm -rf "dist/$name"
 mkdir -p "dist/$name/vendor"
-cp servo.el servo-layout.el servo-chrome.el snapshot.js act.js cell.css README.md LICENSE "dist/$name/"
+cp servo.el servo-layout.el servo-chrome.el servo-agent.el snapshot.js act.js cell.css README.md LICENSE "dist/$name/"
 cp -R vendor/servo vendor/cellpage vendor/localbind.so "dist/$name/vendor/"
 python3 third-party.py "dist/$name/THIRD-PARTY"
 

@@ -214,5 +214,28 @@ setTimeout(() => postMessage({source: 'browser-gt', name: 'SCT', payload: {via: 
     (est--find "Press") (servo-follow) (est--wait)
     (should (equal servo--title "pressed"))))
 
+;; Agents, and staying in Chrome
+
+(ert-deftest sct-13-agent-stays-in-chrome-until-told ()
+  (cl-letf (((symbol-function 'servo--wanted-columns) (lambda () 78)))
+    (let* ((port (process-contact sct--server :service))
+           (other (format "http://localhost:%d/b" port)) ; Not in `servo-chrome-sites'.
+           (tab (lambda () (let (url)
+                             (servo-chrome--get-tab (lambda (tab) (setq url (plist-get tab :url))))
+                             (with-timeout (5) (while (not url) (accept-process-output nil 0.05)))
+                             url))))
+      (should (string-match-p "Browser: Chrome" (servo-agent-open (format "http://127.0.0.1:%d/a" port))))
+      (let ((page (servo-agent-open other)))
+        (should (string-match-p "Browser: Chrome" page))
+        (should (string-match-p "PAGE-B" page)))
+      (should (equal (funcall tab) other))
+      (should (string-match-p "PAGE-A" (servo-agent-back)))
+      ;; A script leaves the page 1.5 s after the field changed.
+      (let* ((page (servo-agent-open (format "http://127.0.0.1:%d/auto" port)))
+             (field (progn (string-match "\\[Find.*?\\]{\\(e[0-9]+\\)}" page) (match-string 1 page))))
+        (should (string-match-p "PAGE-B" (servo-agent-fill field "x" t))))
+      (should (string-match-p "Browser: Servo\n" (servo-agent-open other 'servo)))
+      (should-not servo--chrome))))
+
 (provide 'servo-chrome-tests)
 ;;; servo-chrome-tests.el ends here

@@ -110,7 +110,7 @@ state the true origin, so pages can be told apart from the extension."
 (defun servo-chrome--fail (text)
   "End the running operation and show TEXT."
   (servo--set-busy nil)
-  (message "Servo (Chrome): %s" (truncate-string-to-width (servo--clean text) 250)))
+  (servo--fail "Servo (Chrome): %s" (truncate-string-to-width (servo--clean text) 250)))
 
 (defun servo-chrome--request (name payload callback &optional on-error)
   "Send request NAME with PAYLOAD; call CALLBACK with the answer.

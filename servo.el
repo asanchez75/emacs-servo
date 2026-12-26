@@ -58,6 +58,12 @@
 See servo-chrome.el."
   :type '(repeat string))
 
+(defcustom servo-chrome-stay t
+  "Whether to keep using Chrome once a page is shown through it.
+Then Emacs and the Chrome tab stay on the same page, whatever site it leads
+to, until you press \\<servo-mode-map>\\[servo-use-chrome] again.  If nil, only `servo-chrome-sites' use Chrome."
+  :type 'boolean)
+
 (defcustom servo-frames 'page
   "Which boxes of a page are drawn with lines around them."
   :type '(choice (const :tag "Those the page gives a border" page)
@@ -121,6 +127,18 @@ See servo-chrome.el."
 (declare-function servo-chrome--script "servo-chrome")
 (declare-function servo-chrome--close "servo-chrome")
 
+(defvar servo--problem nil "Why the last operation failed, or nil.")
+
+(defun servo--fail (format &rest arguments)
+  "Note and show the problem that FORMAT and ARGUMENTS describe."
+  (setq servo--problem (apply #'format format arguments))
+  (message "%s" servo--problem))
+
+(defun servo--through-chrome-p (url)
+  "Non-nil if URL is to be shown through Chrome."
+  (and (string-match-p "\\`https?:" url)
+       (or (and servo--chrome servo-chrome-stay) (servo--chrome-site-p url))))
+
 (defun servo--chrome-site-p (url)
   "Non-nil if URL belongs to one of `servo-chrome-sites'."
   (and (string-match-p "\\`https?:" url)
@@ -143,6 +161,7 @@ See servo-chrome.el."
   (interactive)
   (cl-incf servo--generation)
   (when (featurep 'servo-chrome) (servo-chrome--close))
+  (setq servo--chrome nil)
   (servo-layout-stop)
   (let ((process servo--process))
     ;; Forget the process first, so that its sentinel stays quiet.
@@ -188,12 +207,13 @@ On failure call ON-ERROR with a message, or show the message."
          (fail (lambda (text)
                  (if on-error (funcall on-error text)
                    (servo--set-busy nil)
-                   (message "Servo: %s" text))))
+                   (servo--fail "Servo: %s" text))))
          (url-request-method method)
          (url-request-extra-headers '(("Content-Type" . "application/json")))
          (url-request-data (encode-coding-string (json-serialize body) 'utf-8))
          (url-proxy-services nil)
-         (url-http-attempt-keepalives nil)
+         ;; One connection serves all requests.
+         (url-http-attempt-keepalives t)
          (url-mime-accept-string "application/json"))
     (setq timer
           (run-at-time
@@ -208,7 +228,7 @@ On failure call ON-ERROR with a message, or show the message."
                (when (= generation servo--generation)
                  ;; A stuck Servo would also block the next request.
                  (servo-kill)
-                 (message "Servo: no answer after %ss, stopped it (E: eww, &: browser)"
+                 (servo--fail "Servo: no answer after %ss, stopped it (E: eww, &: browser)"
                           servo-timeout))))))
     (setq connection
           (url-retrieve
@@ -281,7 +301,7 @@ Give up at DEADLINE.  Refuse to go on if the port is not loopback-only."
     (cond
      ((and addresses (not (cl-every #'servo--loopback-p addresses)))
       (servo-kill)
-      (message "Servo: control port was reachable from the network, stopped it"))
+      (servo--fail "Servo: control port was reachable from the network, stopped it"))
      (addresses
       (servo--request
        "POST" "/session" `(:capabilities ,(make-hash-table))
@@ -290,7 +310,7 @@ Give up at DEADLINE.  Refuse to go on if the port is not loopback-only."
          (funcall callback))))
      ((> (float-time) deadline)
       (servo-kill)
-      (message "Servo: did not start"))
+      (servo--fail "Servo: did not start"))
      (t (servo--later 0.05 (lambda () (servo--await-port callback deadline)))))))
 
 ;;; Page state
@@ -348,13 +368,14 @@ If the address changes afterwards, this goes into the history.")
 (defun servo--load (url &optional item)
   "Load URL, then move point to ITEM, or to the address fragment."
   (cl-incf servo--generation)
+  (setq servo--problem nil)
   (with-current-buffer (servo--buffer)
     (setq servo--origin nil
           servo--requested-url url))
   (servo--set-busy (format "Loading %s" url))
   (let ((show (lambda (&rest _)
                 (servo--refresh item servo-watch-delays))))
-    (if (setq servo--chrome (servo--chrome-site-p url))
+    (if (setq servo--chrome (servo--through-chrome-p url))
         (progn
           (require 'servo-chrome)
           (servo--resize (lambda () (servo-chrome--open url show))))
@@ -467,7 +488,7 @@ ITEM and THEN are as for `servo--extract'."
        (when (= generation servo--generation)
          (servo--set-busy nil)
          (if (gethash "error" page)
-             (message "Servo: %s" (gethash "error" page))
+             (servo--fail "Servo: %s" (gethash "error" page))
            (servo--show page item)
            (when then (funcall then))))))))
 
@@ -485,7 +506,7 @@ ITEM and THEN are as for `servo--extract'."
       (servo--goto-item (if (consp item) (car item) item)
                         (if (consp item) (cdr item) 3))))
   (when (servo--robot-check-p (gethash "title" page) (gethash "url" page))
-    (message "This site wants a robot check that Servo cannot pass.  Press C to use Chrome")))
+    (servo--fail "This site wants a robot check that Servo cannot pass.  Press C to use Chrome")))
 
 (defun servo--goto-item (item &optional lines)
   "Move to ITEM, an index or `top', in every window showing the page.
@@ -551,6 +572,7 @@ layout/src/paint.rs defines the flags."
     (insert text)
     (add-text-properties start (point) (list 'servo-item index))
     (when face (add-text-properties start (point) (servo--face-properties face)))
+    (when (/= 0 (logand flags 2)) (put-text-property start (point) 'servo-heading t))
     (aset servo--item-positions index start)
     (when (>= link 0)
       (add-text-properties start (point) (servo--link-properties link))
@@ -630,7 +652,10 @@ DELETE is as for `filter-buffer-substring-function'."
 
 ;;;###autoload
 (defun servo (url)
-  "Show URL as text, laid out by Servo.  Search the web if it is not a URL."
+  "Show URL as text, laid out by Servo.  Search the web if it is not a URL.
+This returns before the page has loaded.  Lisp programs and AI agents should
+use `servo-agent-open' and its relatives instead, which wait and return the
+text of the page; `servo-agent-help' explains them."
   (interactive
    (list (read-string "URL or search: " nil nil
                       (or (thing-at-point 'url)
@@ -638,7 +663,9 @@ DELETE is as for `filter-buffer-substring-function'."
                                (plist-get (bound-and-true-p eww-data) :url))))))
   (let ((url (servo--normalize url)))
     (pop-to-buffer-same-window (servo--buffer))
-    (servo--visit url)))
+    (servo--visit url)
+    ;; For whoever called this from Lisp.
+    "Loading in the background.  To wait and get the text, see (servo-agent-help)"))
 
 ;;;###autoload
 (defun servo-browse-url (url &rest _)
@@ -711,8 +738,22 @@ DELETE is as for `filter-buffer-substring-function'."
                                            ('all "every box") (_ "none"))))))
 
 (defun servo-use-chrome ()
-  "Show this page through Chrome, and its site from now on in this session."
+  "Show this page through Chrome, and its site from now on in this session.
+If it is shown through Chrome already, go back to Servo."
   (interactive nil servo-mode)
+  (if servo--chrome (servo--leave-chrome)
+    (servo--enter-chrome)))
+
+(defun servo--leave-chrome ()
+  "Show this page, and its site from now on, through Servo."
+  (setq servo-chrome-sites
+        (cl-remove-if (lambda (site) (let ((servo-chrome-sites (list site))) (servo--chrome-site-p servo-url)))
+                      servo-chrome-sites)
+        servo--chrome nil)
+  (servo-reload))
+
+(defun servo--enter-chrome ()
+  "Show this page, and its site from now on, through Chrome."
   (unless (string-match-p "\\`https?:" (or servo-url ""))
     (user-error "Only web pages can be shown through Chrome"))
   (unless (servo--chrome-site-p servo-url)
@@ -918,6 +959,7 @@ If THEN is non-nil, call it on success instead of refreshing."
   (with-current-buffer (servo--buffer)
     (let ((place (servo--place)))
       (cl-incf servo--generation)
+      (setq servo--problem nil)
       (servo--set-busy "Working")
       (setq servo--origin (cons servo-url (servo--item-at-point)))
       (servo--script
@@ -926,10 +968,10 @@ If THEN is non-nil, call it on success instead of refreshing."
          (cond
           ((equal result "stale")
            (servo--refresh place servo-watch-delays
-                           (lambda () (message "The page had changed; it is up to date now, try again"))))
+                           (lambda () (servo--fail "The page had changed; it is up to date now, try again"))))
           ((not (equal result "ok"))
            (servo--set-busy nil)
-           (message "Servo: %s" (servo--clean (or result "no answer"))))
+           (servo--fail "Servo: %s" (servo--clean (or result "no answer"))))
           (then (funcall then))
           (t (servo--refresh place servo-action-watch-delays))))
        servo--token (gethash "id" control) action value))))
@@ -1027,7 +1069,7 @@ If THEN is non-nil, call it on success instead of refreshing."
     (nil (servo-back servo-forward) "back / forward")
     (nil (servo-reload) "reload")
     (nil (servo-cycle-frames) "lines: page's own borders / every box / none")
-    ("Elsewhere" (servo-use-chrome) "show this site through Chrome")
+    ("Elsewhere" (servo-use-chrome) "show this site through Chrome, or stop that")
     (nil (servo-eww) "open page in eww")
     (nil (servo-open-externally) "open link or page in your desktop browser")
     ("Quit" (quit-window) "hide this page")
@@ -1066,10 +1108,17 @@ If THEN is non-nil, call it on success instead of refreshing."
                            commands " / ")
                 description))
       servo--help-topics "\n")
-     "\n\nMore: \\[describe-key] then a key explains that key.")))
+     "\n\nMore: \\[describe-key] then a key explains that key."
+     "\nLisp programs and AI agents: see `servo-agent-help'.")))
 
 ;; Evaluated each time help is shown, so it always matches the current keys.
 (put 'servo-mode 'function-documentation '(servo--help))
+
+(dolist (function '(servo-agent-help servo-agent-open servo-agent-read servo-agent-find
+                    servo-agent-links servo-agent-outline servo-agent-click servo-agent-fill
+                    servo-agent-select servo-agent-submit servo-agent-back servo-agent-forward
+                    servo-agent-reload servo-agent-wait-for))
+  (autoload function "servo-agent" "Control servo.el from Lisp; see `servo-agent-help'."))
 
 (provide 'servo)
 ;;; servo.el ends here

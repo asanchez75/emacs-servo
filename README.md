@@ -44,7 +44,7 @@ Run `M-x servo` and type an address or a search.
 | `g` | Reload |
 | `w` | Copy address of link or page |
 | `E` | Open page in eww |
-| `C` | Show this site through Chrome (see below) |
+| `C` | Show this site through Chrome (see below), or stop that |
 | `D` | Lines: the page's own borders, every box, or none |
 | `&` | Open link or page in the desktop browser |
 | `q` / `K` | Hide the buffer / stop Servo |
@@ -62,6 +62,35 @@ in the minibuffer, or in a separate buffer for large text areas. If a form has a
 text field, as search boxes do, it is submitted at once; otherwise press its button or `s`.
 What you type is not kept in the minibuffer history, and passwords are never shown.
 
+## For AI agents and Lisp programs
+
+An assistant that runs Lisp in your Emacs, such as [mate](https://github.com/asanchez75/mate),
+can browse with the functions of `servo-agent.el`, much as with Playwright. You watch
+the same page in `*servo*`. Each call waits until the page is ready and returns its text,
+with a reference after everything that can be used:
+
+```elisp
+(servo-agent-help)                          ; the manual, written for the agent
+(servo-agent-open "https://www.google.com") ; ... [Search      ]{e4} ...
+(servo-agent-fill "e4" "clojure emacs" t)   ; type, submit, return the results
+(servo-agent-click "e12")
+```
+
+The others are `-read`, `-find`, `-outline`, `-links`, `-select`, `-submit`, `-back`,
+`-forward`, `-reload` and `-wait-for`. Failures are Lisp errors that say what to do. An
+agent finds the manual through the documentation of `servo`. To have mate know it from
+the start, and read pages without asking you:
+
+```elisp
+(with-eval-after-load 'mate
+  (dolist (f '(servo-agent-help servo-agent-read servo-agent-find
+               servo-agent-links servo-agent-outline))
+    (add-to-list 'mate-elisp-safe-functions f t)))
+```
+
+Pages can contain text meant to mislead an agent, and in Chrome it acts with your
+logins. Keep confirmations on where that matters. Agents cannot fill in passwords.
+
 ## Sites that refuse Servo
 
 Some sites show Servo a robot check it cannot pass. Those in `servo-chrome-sites`
@@ -69,6 +98,10 @@ Some sites show Servo a robot check it cannot pass. Those in `servo-chrome-sites
 shown through a tab of a real Chrome instead. The header line then says `[Chrome]`.
 If the site wants a robot check, pass it in the Chrome window; the page then appears
 in Emacs. No code runs in the page while the check is showing.
+
+From then on Emacs stays in Chrome, whatever site you go to, so that both show the same
+page. Press `C` again to return to Servo, or set `servo-chrome-stay` to `nil` to use
+Chrome only for the sites listed.
 
 This uses [browser-gt](https://github.com/dmgerman/browser-gt), unmodified, and the
 `websocket` package. Tested with browser-gt commit `1a949f2`:
@@ -107,6 +140,7 @@ Each part has one job, and hands its result to the next:
 | `servo.el` | Shows them, handles keys, drives Servo over WebDriver |
 | `servo-layout.el`, `servo-chrome.el` | Talk to the layout program, and to Chrome |
 | `act.js` | Fills in and submits forms from inside the page |
+| `servo-agent.el` | The same for programs: waits, and returns text |
 
 The layout program knows nothing about browsers or Emacs: it reads one line of JSON and
 writes another (`layout/src/main.rs`). [Taffy](https://github.com/DioxusLabs/taffy) places
