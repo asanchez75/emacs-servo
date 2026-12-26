@@ -117,8 +117,12 @@ lines, `paint.rs` draws.
 Letters here are wider than pages expect, and nothing can scroll inside a page of text.
 So, unlike a browser, it never cuts or covers words to keep a size: boxes grow, a row
 of small things such as a menu takes one line, text that should stay on one line wraps
-when there is no room, and boxes fixed to the window go before or after the page. Rows
-that say nothing new are left out.
+when there is no room, and boxes fixed to the window go before or after the page. A box
+that would cover text gets room of its own, and a row of icons, whose names are written
+out, wraps if it would push its neighbours away. Rows that say nothing new are left out.
+
+`snapshot.js` reads the styles while no element has a box, to get them as written. Styles
+that depend on the size of a container (`@container`) are read with that size held.
 
 - The page is shown as soon as it is stable, then refreshed if scripts change it
   within a few seconds.

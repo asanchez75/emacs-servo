@@ -65,6 +65,10 @@ pub struct Traits {
     pub control: bool,
     pub button: bool,
     pub heading: bool,
+    /// Its own text takes room but is not shown, as with `visibility: hidden`.
+    pub hidden: bool,
+    /// Turned upside down by a transform.
+    pub flipped: bool,
     pub br: bool,
     pub hr: bool,
     /// List marker, such as "3.".

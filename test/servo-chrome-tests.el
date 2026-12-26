@@ -26,6 +26,12 @@
     ;; Strict CSP, and a page style that fights the character grid.
     ("/csp" (cons "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\n"
                   "<title>C</title><style>#x p{font-size:40px!important;width:auto}</style><div id=x style='display:grid;grid-template-columns:300px 1fr'><p>LEFT</p><p>RIGHT</p></div>"))
+    ;; Columns that only exist if a container is wide enough, one inside another.
+    ("/container" (cons "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\n"
+                        "<title>Q</title><style>.c{container-type:inline-size;width:80%;padding:0 5px;box-sizing:border-box}.d{width:50%}.g{display:grid;grid-template-columns:200px 1fr}.w{display:contents}
+@container (min-width: 500px){.r{grid-column:2;grid-row:1}}@container (min-width: 200px) and (max-width: 499px){.i{padding-left:100px}}</style>
+<div class=c id=c><div class=g><div class=w><p class=r>RIGHT</p></div><p>LEFT</p></div><div class='c d' id=d style='color: red;'><p class=i>INNER</p></div></div>
+<p><a href=#x style='position:absolute;clip:rect(1px,1px,1px,1px)'>UNSEEN</a>"))
     ("/long" (cons "" (concat "<title>L</title><p>"
                               (mapconcat (lambda (i) (format "é日本%d" i)) (number-sequence 1 12000) " ") " END-OF-PAGE")))
     ("/check" (if (< (float-time) sct--check-until)
@@ -107,6 +113,20 @@ setTimeout(() => postMessage({source: 'browser-gt', name: 'SCT', payload: {via: 
   (sct--with-page "/csp"
     (est--find "LEFT") (should (= 1 (count-lines (point) (progn (est--find "RIGHT") (1+ (point))))))
     (should (<= 30 (current-column) 32))))
+
+(ert-deftest sct-12-container-queries-hold-while-measuring ()
+  (sct--with-page "/container"
+    (est--find "LEFT") (should (= 2 (current-column)))
+    (let ((row (line-number-at-pos)))
+      (est--find "RIGHT") (should (= row (line-number-at-pos))) (should (= 22 (current-column))))
+    (est--find "INNER") (should (= 13 (current-column)))
+    (goto-char (point-min)) (should-not (search-forward "UNSEEN" nil t))
+    ;; The page is as it was.
+    (let (result)
+      (servo--script "return [c.outerHTML.includes('x-cells'), c.hasAttribute('style'), d.getAttribute('style')].join()"
+                     (lambda (value) (setq result value)))
+      (with-timeout (5) (while (not result) (accept-process-output nil 0.05)))
+      (should (equal result "false,false,color: red;")))))
 
 (ert-deftest sct-3-long-answers-keep-their-characters ()
   (sct--with-page "/long"

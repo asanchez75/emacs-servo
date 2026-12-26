@@ -231,6 +231,91 @@ fn placed_boxes_are_as_wide_as_their_words() {
 }
 
 #[test]
+fn contents_limit_a_width() {
+    let mut page = Page::new(json!({}));
+    let row = page.element(0, json!({"display": "flex"}), json!({}));
+    page.block(row, json!({"width": "100%", "maxWidth": "max-content"}), "site");
+    page.block(row, json!({"marginLeft": "10px"}), "Translate this page");
+    assert_eq!(page.draw(30, Frames::Page), "site Translate this page");
+}
+
+#[test]
+fn hidden_text_keeps_its_room() {
+    let mut page = Page::new(json!({}));
+    let line = page.element(0, json!({}), json!({}));
+    let hidden = page.element(line, json!({"display": "inline"}), json!({"hidden": true}));
+    page.text(hidden, "site ");
+    page.text(line, "Translate");
+    assert_eq!(page.draw(30, Frames::Page), "     Translate");
+}
+
+#[test]
+fn a_box_without_height_lies_over_the_next() {
+    let mut page = Page::new(json!({}));
+    page.block(0, json!({"maxHeight": "0px", "marginLeft": "100px"}), "Translate");
+    page.block(0, json!({}), "site");
+    assert_eq!(page.draw(30, Frames::Page), "site      Translate");
+}
+
+#[test]
+fn nothing_hides_text() {
+    let mut page = Page::new(json!({}));
+    page.block(0, json!({}), "header");
+    let holder = page.element(0, json!({"position": "relative"}), json!({}));
+    page.block(holder, json!({"position": "absolute", "top": "0px", "right": "0px", "width": "80px", "zIndex": "11",
+                              "backgroundColor": "rgb(255, 255, 255)"}), "Language?");
+    page.block(0, json!({}), "results that go over the whole line");
+    assert_eq!(page.draw(20, Frames::Page), "header\n           Language?\nresults that go over\nthe whole line");
+}
+
+#[test]
+fn a_box_without_height_gets_room_if_it_hits_text() {
+    let mut page = Page::new(json!({}));
+    let cut = json!({"display": "flex", "flexDirection": "column-reverse", "overflowX": "hidden"});
+    let cut = page.element(0, cut, json!({}));
+    page.block(cut, json!({}), "long site name");
+    page.block(cut, json!({"maxHeight": "0px", "marginLeft": "100px"}), "Translate");
+    // It is enough to move it aside if there is room.
+    assert_eq!(page.draw(30, Frames::Page), "long site name Translate");
+    assert_eq!(page.draw(20, Frames::Page), "          Translate\nlong site name");
+}
+
+#[test]
+fn a_flipped_box_shows_its_contents_in_reverse() {
+    let mut page = Page::new(json!({}));
+    let flipped = page.element(0, json!({}), json!({"flipped": true}));
+    for text in ["title", "site address"] {
+        let upright = page.element(flipped, json!({"width": "80px"}), json!({"flipped": true}));
+        page.text(upright, text);
+    }
+    page.block(0, json!({}), "after");
+    assert_eq!(page.draw(30, Frames::Page), "site\naddress\ntitle\nafter");
+}
+
+#[test]
+fn a_row_wraps_before_its_box_grows() {
+    let mut page = Page::new(json!({}));
+    let row = page.element(0, json!({"display": "flex"}), json!({}));
+    let left = page.element(row, json!({"width": "120px"}), json!({}));
+    let icons = page.element(left, json!({"display": "flex"}), json!({}));
+    for name in ["[Share]", "[Good]", "[Bad]"] {
+        page.block(icons, json!({"width": "20px"}), name);
+    }
+    page.block(row, json!({}), "card");
+    // It may grow if there is room.
+    assert_eq!(page.draw(40, Frames::Page), "[Share][Good][Bad]card");
+    assert_eq!(page.draw(20, Frames::Page), "[Share]     card\n[Good][Bad]");
+}
+
+#[test]
+fn many_columns_do_not_drift() {
+    let mut page = Page::new(json!({}));
+    let grid = page.element(0, json!({"display": "grid", "gridTemplateColumns": "repeat(10, 36px)"}), json!({}));
+    page.block(grid, json!({"gridColumnStart": "10"}), "end");
+    assert_eq!(page.draw(50, Frames::Page), "                                end");
+}
+
+#[test]
 fn bars_take_one_line() {
     let mut page = Page::new(json!({}));
     let bar = page.element(0, json!({"display": "flex", "alignItems": "center", "minHeight": "60px"}), json!({}));

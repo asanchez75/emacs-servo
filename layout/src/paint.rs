@@ -85,7 +85,7 @@ impl Sheet {
 
     fn write(&mut self, row: i32, column: i32, text: &str, look: Look, source: usize, clip: Area) {
         let cells = width(text) as i32;
-        if cells == 0 || row < clip.top || row >= clip.bottom || column < clip.left || column + cells > clip.right {
+        if look.hidden || cells == 0 || row < clip.top || row >= clip.bottom || column < clip.left || column + cells > clip.right {
             return;
         }
         // Boxes may overlap because letters here are wider than the page expects.
@@ -103,14 +103,6 @@ impl Sheet {
             *self.cell(row, c) = Cell { word: id, line: 0 };
         }
         self.words.push(Word { row, column, text: text.to_string(), look, source });
-    }
-
-    fn erase(&mut self, area: Area) {
-        for (_, cells) in self.rows.range_mut(area.top..area.bottom.max(area.top)) {
-            let end = (area.right.max(0) as usize).min(cells.len());
-            let start = (area.left.max(0) as usize).min(end);
-            cells[start..end].fill(Cell::default());
-        }
     }
 
     /// Connect lines that meet, and cut what leads nowhere.
@@ -214,9 +206,6 @@ impl Painter<'_> {
                 }
             }
             Kind::Container => {
-                if node.opaque {
-                    self.sheet.erase(area.and(clip));
-                }
                 self.sheet.frame(area, node.frame, clip);
                 if let Some(marker) = &node.marker {
                     let inside = x + (layout.border.left + layout.padding.left) as i32;

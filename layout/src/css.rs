@@ -49,6 +49,8 @@ enum Expr {
     Quotient(Box<Expr>, Box<Expr>),
     Min(Vec<Expr>),
     Max(Vec<Expr>),
+    /// `round(a, b)`: the multiple of `b` that is closest to `a`.
+    Round(Box<Expr>, Box<Expr>),
 }
 
 impl Expr {
@@ -62,6 +64,10 @@ impl Expr {
             Expr::Quotient(a, b) => match b.eval(basis) {
                 0.0 => 0.0,
                 divisor => a.eval(basis) / divisor,
+            },
+            Expr::Round(a, b) => match b.eval(basis) {
+                0.0 => a.eval(basis),
+                step => (a.eval(basis) / step).round() * step,
             },
             Expr::Min(list) => all(list).into_iter().fold(f32::INFINITY, f32::min),
             Expr::Max(list) => all(list).into_iter().fold(f32::NEG_INFINITY, f32::max),
@@ -136,6 +142,10 @@ impl Parser<'_> {
             self.depth -= 1;
             return match (name, args.len()) {
                 ("" | "calc", 1) => args.pop(),
+                ("round", 2) => {
+                    let step = args.pop()?;
+                    Some(Expr::Round(Box::new(args.pop()?), Box::new(step)))
+                }
                 ("min", _) => Some(Expr::Min(args)),
                 ("max", _) => Some(Expr::Max(args)),
                 ("clamp", 3) => {
@@ -307,7 +317,8 @@ fn align_items(css: &str) -> Option<AlignItems> {
     if matches!(css, "" | "auto") { None } else { AlignItems::from_str(&alignment(css)).ok() }
 }
 
-/// Replace pixels by cells in a grid track list, which Taffy then parses.
+/// Replace pixels by cells in a grid track list, which Taffy then parses.  Columns are not
+/// rounded, because the errors of many narrow ones would add up.
 fn tracks(css: &str, axis: Axis) -> String {
     let (mut out, mut rest) = (String::new(), css);
     while let Some(at) = rest.find("px") {
@@ -315,7 +326,8 @@ fn tracks(css: &str, axis: Axis) -> String {
         match rest[digits..at].parse::<f32>() {
             Ok(px) => {
                 out.push_str(&rest[..digits]);
-                out.push_str(&format!("{}px", cells(px, axis, Rounding::Size)));
+                let n = if axis == Axis::X { px / CELL[0] } else { cells(px, axis, Rounding::Size) };
+                out.push_str(&format!("{n}px"));
             }
             Err(_) => out.push_str(&rest[..at + 2]),
         }
@@ -389,7 +401,10 @@ pub fn style(css: &Css, display: Display, main_axis: Axis, ex: &mut Expressions)
     };
     let mut min_size = Size { width: limit("minWidth", Axis::X), height: limit("minHeight", Axis::Y) };
     let mut max_size = Size { width: limit("maxWidth", Axis::X), height: limit("maxHeight", Axis::Y) };
-    if overflow.y == Overflow::Visible {
+    if overflow.y == Overflow::Visible && ["height", "maxHeight"].iter().any(|h| css.get(h) == "0px") {
+        // Laid over what follows on purpose.
+        size.height = Dimension::length(0.0);
+    } else if overflow.y == Overflow::Visible {
         // Heights are meant for smaller letters.  Text must not run into what follows,
         // so a height is only what a box takes at least.
         if min_size.height.is_auto() {
@@ -479,6 +494,12 @@ pub fn style(css: &Css, display: Display, main_axis: Axis, ex: &mut Expressions)
     }
 }
 
+/// Whether a width limit is that of the contents: `max-content` or `fit-content`.
+/// Taffy has no such limits, so they are measured; see `Boxes::widen`.
+pub fn limited_by_contents(css: &Css, limit: &str) -> bool {
+    matches!(css.get(limit), "max-content" | "fit-content")
+}
+
 /// The width that a table cell asks for its column.  Its words may need more.
 pub fn column_width(css: &Css, ex: &mut Expressions) -> Option<TrackSizingFunction> {
     let max = match length(css.get("width"), Axis::X, Rounding::Size, ex) {
@@ -515,6 +536,7 @@ mod tests {
         assert_eq!(eval("clamp(100px, 50%, 300px)", 80.0), Some(30.0));
         assert_eq!(eval("calc((100% - 2 * 20px) / 3)", 34.0), Some(10.0));
         assert_eq!(eval("calc(-1e1px + 100%)", 5.0), Some(4.0));
+        assert_eq!(eval("calc(0.02px + round(100% + 2px, 10px))", 80.0), Some(80.002));
         assert_eq!(eval("calc(1px", 5.0), None);
         assert_eq!(eval(&"(".repeat(100_000), 5.0), None);
     }
@@ -529,7 +551,7 @@ mod tests {
 
     #[test]
     fn grid_values() {
-        assert_eq!(tracks("[a] 200px minmax(0px, 1fr) 15.5px", Axis::X), "[a] 20px minmax(auto, 1fr) 2px");
+        assert_eq!(tracks("[a] 200px minmax(0px, 1fr) 15.5px", Axis::X), "[a] 20px minmax(auto, 1fr) 1.55px");
         assert_eq!(template("200px repeat(2, 1fr)", Axis::X).0.len(), 2);
         let areas = areas(r#""head head" "side main""#).unwrap();
         assert_eq!((areas.column_count, areas.row_count, areas.areas.len()), (2, 2, 3));

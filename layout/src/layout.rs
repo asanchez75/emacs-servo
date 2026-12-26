@@ -20,15 +20,175 @@ fn cells(value: LengthPercentage) -> f32 {
     if raw.tag() == CompactLength::LENGTH_TAG { raw.value() } else { 0.0 }
 }
 
+/// Whether a box is meant to take no height, and its contents to lie over what follows.
+fn is_flat(style: &Style) -> bool {
+    let nothing = Dimension::length(0.0).into_raw();
+    style.overflow.y == Overflow::Visible
+        && (style.size.height.into_raw() == nothing || style.max_size.height.into_raw() == nothing)
+}
+
 impl Boxes {
     pub fn lay_out(&mut self, columns: u16) {
         self.flatten_bars(columns);
         self.widen(columns);
+        self.place(columns);
+        if self.wrap_crowded() {
+            self.place(columns);
+        }
+        if self.uncover() {
+            self.place(columns);
+        }
+    }
+
+    /// Reverse the order of what is in a box that is turned upside down.  Pages do this to
+    /// show things in another order than they are written, and turn each thing back.
+    fn flip(&mut self) {
+        let mut todo = vec![(self.root, false)];
+        while let Some((i, around)) = todo.pop() {
+            let node = &mut self.nodes[i];
+            let flipped = around != node.flipped;
+            let height = node.layout.size.height;
+            if let (true, Kind::Text { lines, .. }) = (flipped, &mut node.kind) {
+                lines.iter_mut().for_each(|line| line.y = height - line.y - line.height);
+            }
+            let node = &self.nodes[i];
+            let in_flow = node.children.iter().copied().filter(|&c| !self.nodes[c].style.position.is_out_of_flow());
+            let inside: Vec<usize> = in_flow.chain(node.hoisted.iter().map(|&id| usize::from(id))).collect();
+            for c in inside {
+                if flipped {
+                    let layout = &mut self.nodes[c].layout;
+                    layout.location.y = height - layout.location.y - layout.size.height;
+                }
+                todo.push((c, flipped));
+            }
+        }
+    }
+
+    fn place(&mut self, columns: u16) {
         let root = NodeId::from(self.root);
         self.nodes[self.root].style.size.width = Dimension::length(columns as f32);
         let space = Size { width: AvailableSpace::Definite(columns as f32), height: AvailableSpace::MaxContent };
         compute_root_layout(self, root, space);
         round_layout(self, root);
+        self.flip();
+    }
+
+    /// Nothing may hide text here, but some boxes, such as those that ask something, are
+    /// laid over others.  Let them take room of their own, where they stand in the page.
+    /// Return whether there were any.
+    fn uncover(&mut self) -> bool {
+        // Lines of words: the box, the placed box around it, its place, and where it is cut
+        // off at the right.  And boxes that hide what is behind them, with their place.
+        let (mut lines, mut covers) = (Vec::new(), Vec::new());
+        // For each box, when the walk came to it and when it left it.
+        let mut visits = vec![(0, 0); self.nodes.len()];
+        let mut time = 0;
+        let whole = Rect { left: f32::MIN, right: f32::MAX, top: f32::MIN, bottom: f32::MAX };
+        let both = |a: Rect<f32>, b: Rect<f32>| Rect {
+            left: a.left.max(b.left),
+            right: a.right.min(b.right),
+            top: a.top.max(b.top),
+            bottom: a.bottom.min(b.bottom),
+        };
+        let area = |x: f32, y: f32, width: f32, height: f32| Rect { left: x, right: x + width, top: y, bottom: y + height };
+        let mut todo = vec![(self.root, Point { x: 0.0, y: 0.0 }, whole, self.root, false)];
+        // `placed` is the closest box around that is out of the flow, or the root.
+        while let Some((i, origin, clip, placed, leaving)) = todo.pop() {
+            time += 1;
+            if leaving {
+                visits[i].1 = time;
+                continue;
+            }
+            visits[i].0 = time;
+            let node = &self.nodes[i];
+            let placed = if node.style.position.is_out_of_flow() { i } else { placed };
+            let at = Point { x: origin.x + node.layout.location.x, y: origin.y + node.layout.location.y };
+            let own = area(at.x, at.y, node.layout.size.width, node.layout.size.height);
+            match &node.kind {
+                Kind::Text { pieces, lines: found, .. } => {
+                    let shown = |f: &text::Fragment| matches!(&pieces[f.piece].content, Content::Word { look, .. } if !look.hidden);
+                    for line in found.iter().filter(|line| line.fragments.iter().any(shown)) {
+                        lines.push((i, placed, both(clip, area(at.x + line.x, at.y + line.y, line.width as f32, line.height)), clip.right));
+                    }
+                }
+                Kind::Control { .. } => lines.push((i, placed, both(clip, own), clip.right)),
+                Kind::Container if node.opaque => covers.push((i, both(clip, own))),
+                Kind::Container => {}
+            }
+            let mut inner = clip;
+            if node.style.overflow.x == Overflow::Clip {
+                inner = both(inner, Rect { top: f32::MIN, bottom: f32::MAX, ..own });
+            }
+            if node.style.overflow.y == Overflow::Clip {
+                inner = both(inner, Rect { left: f32::MIN, right: f32::MAX, ..own });
+            }
+            todo.push((i, origin, clip, placed, true));
+            let in_flow = node.children.iter().copied().filter(|&c| !self.nodes[c].style.position.is_out_of_flow());
+            todo.extend(in_flow.chain(node.hoisted.iter().map(|&id| usize::from(id))).map(|c| (c, at, inner, placed, false)));
+        }
+        let within = |i: usize, top: usize| (visits[top].0..visits[top].1).contains(&visits[i].0);
+        let meet = |a: Rect<f32>, b: Rect<f32>| {
+            let common = both(a, b);
+            common.left < common.right && common.top < common.bottom
+        };
+        covers.retain(|&(cover, a)| {
+            lines.iter().any(|&(i, _, b, _)| meet(a, b) && !within(i, cover))
+                && lines.iter().any(|&(_, placed, ..)| placed == cover) // else room would not help
+        });
+        // Boxes without height, meant to lie beside the text of others, that hit it.
+        // `paint` moves words aside if there is room, but only those that it draws later.
+        // Those are visited earlier here.
+        let flat = (0..self.nodes.len()).filter(|&i| {
+            is_flat(&self.nodes[i].style) && {
+                let (own, others): (Vec<_>, Vec<_>) = lines.iter().partition(|&&(line, ..)| within(line, i));
+                own.iter().any(|&&(own, _, a, end)| {
+                    others.iter().any(|&&(other, _, b, _)| {
+                        let first = visits[own].0 > visits[other].0;
+                        meet(a, b) && (first || b.right + 1.0 + a.right - a.left > end)
+                    })
+                })
+            }
+        });
+        let flat: Vec<usize> = flat.collect();
+
+        // Room for a box is only room in the page if the placed boxes around it have it too.
+        let mut placed = Vec::new();
+        for &(cover, _) in &covers {
+            placed.extend((0..self.nodes.len()).filter(|&i| self.nodes[i].style.position.is_out_of_flow() && within(cover, i)));
+        }
+        // A margin at the top must not move the box around it instead.
+        for node in 0..self.nodes.len() {
+            if self.nodes[node].style.display == Display::Block && self.nodes[node].children.iter().any(|c| placed.contains(c)) {
+                self.nodes[node].style.display = Display::FlowRoot;
+            }
+        }
+        for &i in &placed {
+            let style = &mut self.nodes[i].style;
+            // Its distance from the sides of the box around it stays.
+            let (inset, margin) = (style.inset, &mut style.margin);
+            let distance = |side: LengthPercentageAuto| {
+                let raw = side.into_raw();
+                (raw.tag() == CompactLength::LENGTH_TAG && raw.value() > 0.0).then(|| LengthPercentageAuto::length(raw.value()))
+            };
+            margin.top = distance(inset.top).unwrap_or(margin.top);
+            if !inset.left.is_auto() {
+                margin.left = distance(inset.left).unwrap_or(margin.left);
+            } else if !inset.right.is_auto() {
+                margin.left = LengthPercentageAuto::auto();
+                margin.right = distance(inset.right).unwrap_or(margin.right);
+            }
+            (style.position, style.inset) = (Position::Relative, Rect::auto());
+        }
+        for &i in &flat {
+            let style = &mut self.nodes[i].style;
+            (style.size.height, style.max_size.height) = (Dimension::auto(), LengthPercentageAuto::auto());
+            style.inset = Rect::auto();
+        }
+        let any = !placed.is_empty() || !flat.is_empty();
+        if any {
+            self.forget();
+        }
+        any
     }
 
     /// Show what is one row of things in a browser, such as a menu or a search box, in one
@@ -54,7 +214,7 @@ impl Boxes {
         let before: Vec<_> = inside.iter().map(|&i| spacing(&self.nodes[i].style)).collect();
         for &i in &inside {
             let style = &mut self.nodes[i].style;
-            if style.overflow.y == Overflow::Visible {
+            if style.overflow.y == Overflow::Visible && !is_flat(style) {
                 style.size.height = Dimension::auto();
             }
             style.min_size.height = LengthPercentageAuto::auto();
@@ -105,29 +265,128 @@ impl Boxes {
     fn widen(&mut self, columns: u16) {
         // Contents come after the box they are in, so the innermost boxes are done first.
         for i in (0..self.nodes.len()).rev() {
-            let node = &self.nodes[i];
-            let (size, max) = (node.style.size.width, node.style.max_size.width);
-            let fixed = |tag: usize| tag == CompactLength::LENGTH_TAG;
-            let (has_size, has_max) = (fixed(size.into_raw().tag()), fixed(max.into_raw().tag()));
-            if !(has_size || has_max) || !matches!(node.kind, Kind::Container) || node.style.overflow.x != Overflow::Visible {
+            if !matches!(self.nodes[i].kind, Kind::Container) {
                 continue;
             }
+            let style = &self.nodes[i].style;
+            let (size, max) = (style.size.width, style.max_size.width);
+            let in_cells = |raw: CompactLength| (raw.tag() == CompactLength::LENGTH_TAG).then(|| raw.value());
+            let (size_cells, max_cells) = (in_cells(size.into_raw()), in_cells(max.into_raw()));
+            let grows = (size_cells.is_some() || max_cells.is_some()) && style.overflow.x == Overflow::Visible;
+            let [least_by_contents, most_by_contents] = self.nodes[i].by_contents;
+            if !(grows || least_by_contents || most_by_contents) {
+                continue;
+            }
+
+            // Measure the contents without these widths.
             let style = &mut self.nodes[i].style;
             (style.size.width, style.max_size.width) = (Dimension::auto(), LengthPercentageAuto::auto());
-            let mut least = self.content_size(i, AvailableSpace::MinContent).width.min(columns as f32);
+            let edges = match style.box_sizing {
+                BoxSizing::ContentBox => [style.padding.left, style.padding.right, style.border.left, style.border.right].map(cells).iter().sum(),
+                BoxSizing::BorderBox => 0.0,
+            };
+            let mut measure = |width| (self.content_size(i, width).width - edges).max(0.0);
+            let word = if grows { measure(AvailableSpace::MinContent).min(columns as f32) } else { 0.0 };
+            let line = if least_by_contents || most_by_contents { measure(AvailableSpace::MaxContent) } else { 0.0 };
+
             let node = &mut self.nodes[i];
             node.cache.clear();
-            if has_max {
-                node.style.max_size.width = LengthPercentageAuto::length(max.into_raw().value().max(least));
-            } else {
-                node.style.max_size.width = max;
+            node.style.size.width = size_cells.map_or(size, |n| Dimension::length(n.max(word)));
+            node.style.max_size.width = max_cells.map_or(max, |n| LengthPercentageAuto::length(n.max(word)));
+            if [size_cells, max_cells].into_iter().flatten().any(|n| word > n) {
+                node.planned = Some((size, max));
             }
-            if node.style.box_sizing == BoxSizing::ContentBox {
-                let style = &node.style;
-                least -= [style.padding.left, style.padding.right, style.border.left, style.border.right].into_iter().map(cells).sum::<f32>();
+            if least_by_contents {
+                node.style.min_size.width = LengthPercentageAuto::length(line.min(columns as f32));
             }
-            node.style.size.width = if has_size { Dimension::length(size.into_raw().value().max(least)) } else { size };
+            if most_by_contents {
+                node.style.max_size.width = LengthPercentageAuto::length(line);
+            }
         }
+    }
+
+    /// Forget the results of `place`, before doing it again.
+    fn forget(&mut self) {
+        for node in &mut self.nodes {
+            node.cache.clear();
+            node.hoisted.clear();
+        }
+    }
+
+    /// Where boxes that were made wider push their neighbours out of the row they are in,
+    /// give them the planned width if what is inside can take more lines instead.
+    /// Return whether there were any.
+    fn wrap_crowded(&mut self) -> bool {
+        let crowded = |node: &Node| {
+            node.style.display == Display::Flex
+                && node.style.flex_wrap == FlexWrap::NoWrap
+                && node.children.iter().map(|&c| &self.nodes[c]).any(|child| {
+                    let right = child.layout.location.x + child.layout.size.width;
+                    !child.style.position.is_out_of_flow() && right > node.layout.size.width + 0.5
+                })
+        };
+        let mut todo: Vec<usize> = (0..self.nodes.len()).filter(|&i| crowded(&self.nodes[i])).collect();
+        let mut wide = std::collections::BTreeSet::new();
+        let mut seen = vec![false; self.nodes.len()];
+        while let Some(i) = todo.pop() {
+            if !std::mem::replace(&mut seen[i], true) {
+                todo.extend(&self.nodes[i].children);
+                if self.nodes[i].planned.is_some() {
+                    wide.insert(i);
+                }
+            }
+        }
+        if wide.is_empty() {
+            return false;
+        }
+        self.forget();
+        let mut any = false;
+        // The innermost first, as in `widen`.
+        for &i in wide.iter().rev() {
+            let Some((size, max)) = self.nodes[i].planned else { continue };
+            let style = &mut self.nodes[i].style;
+            let grown = (style.size.width, style.max_size.width);
+            (style.size.width, style.max_size.width) = (Dimension::auto(), LengthPercentageAuto::auto());
+            let edges: f32 = match style.box_sizing {
+                BoxSizing::ContentBox => [style.padding.left, style.padding.right, style.border.left, style.border.right].map(cells).iter().sum(),
+                BoxSizing::BorderBox => 0.0,
+            };
+            let raw = [size.into_raw(), max.into_raw()];
+            let width = raw.iter().filter(|raw| raw.tag() == CompactLength::LENGTH_TAG).map(|raw| raw.value()).fold(f32::INFINITY, f32::min);
+            let fits = self.wrap_rows(i, width + edges);
+            any |= fits;
+            let style = &mut self.nodes[i].style;
+            (style.size.width, style.max_size.width) = if fits { (size, max) } else { grown };
+            self.nodes[i].cache.clear();
+        }
+        self.forget();
+        any
+    }
+
+    /// Let rows of things in `top` continue on another line, if `top` then fits in `width`.
+    /// This is for rows of icons, which are much wider when their names are written out.
+    fn wrap_rows(&mut self, top: usize, width: f32) -> bool {
+        let (mut inside, mut at, mut wrapped) = (vec![top], 0, Vec::new());
+        while let Some(&i) = inside.get(at) {
+            at += 1;
+            inside.extend(self.nodes[i].children.iter().filter(|&&c| !self.nodes[c].style.position.is_out_of_flow()));
+            let style = &self.nodes[i].style;
+            let row = style.display == Display::Flex
+                && style.flex_wrap == FlexWrap::NoWrap
+                && matches!(style.flex_direction, FlexDirection::Row | FlexDirection::RowReverse);
+            if row && self.nodes[i].children.len() > 1 && self.content_size(i, AvailableSpace::MinContent).width > width {
+                self.nodes[i].style.flex_wrap = FlexWrap::Wrap;
+                wrapped.push(i);
+            }
+        }
+        let clear = |nodes: &mut Vec<Node>| inside.iter().for_each(|&i| { nodes[i].cache.clear(); });
+        clear(&mut self.nodes);
+        let fits = self.content_size(top, AvailableSpace::MinContent).width <= width;
+        if !fits {
+            wrapped.iter().for_each(|&i| self.nodes[i].style.flex_wrap = FlexWrap::NoWrap);
+            clear(&mut self.nodes);
+        }
+        fits
     }
 
     /// The size that a box takes by itself.

@@ -50,9 +50,15 @@ pub struct Node {
     pub children: Vec<usize>,
     /// Which sides have a line, in the order left, right, top, bottom.
     pub frame: [bool; 4],
-    /// Whether what is behind it cannot be seen.
+    /// Whether it would hide what is behind it; see `Boxes::uncover`.
     pub opaque: bool,
     pub layer: i32,
+    /// The width and greatest width that it had before `Boxes::widen` made it wider.
+    pub planned: Option<(Dimension, LengthPercentageAuto)>,
+    /// Turned upside down; see `Boxes::flip`.
+    pub flipped: bool,
+    /// Whether the contents, on one line, are the least and the greatest width.
+    pub by_contents: [bool; 2],
     pub marker: Option<String>,
     pub look: Look,
     /// Index of the snapshot node it comes from.
@@ -72,6 +78,9 @@ impl Node {
             frame: [false; 4],
             opaque: false,
             layer: 0,
+            planned: None,
+            flipped: false,
+            by_contents: [false; 2],
             marker: None,
             look: Look::default(),
             source,
@@ -143,8 +152,11 @@ pub fn build(page: &Snapshot, frames: Frames) -> Boxes {
     }
     for i in (0..n).rev() {
         let block = match &page.nodes[i] {
-            Source::Text(_, text) => {
-                lengths[i] += text.trim().chars().count();
+            Source::Text(parent, text) => {
+                let holder = usize::try_from(*parent).ok().and_then(|p| page.nodes.get(p));
+                if !matches!(holder, Some(Source::Element(_, _, traits)) if traits.hidden) {
+                    lengths[i] += text.trim().chars().count();
+                }
                 false
             }
             Source::Element(_, style, traits) => {
@@ -209,6 +221,7 @@ impl Builder<'_> {
         inner.look.link = traits.link.or(outer.look.link);
         inner.look.button = traits.button || (outer.look.button && traits.link.is_none());
         inner.look.heading |= traits.heading;
+        inner.look.hidden = traits.hidden;
         inner.look.bold = css.get("fontWeight").parse::<f32>().is_ok_and(|w| w >= 600.0);
         inner.white_space = WhiteSpace::parse(css.get("whiteSpace"));
         inner.align = match css.get("textAlign") {
@@ -280,7 +293,7 @@ impl Builder<'_> {
             frame = [false, false, true, false];
             style.size.height = Dimension::auto();
             style.min_size.height = LengthPercentageAuto::auto();
-        } else if traits.button || short || (sides == 4 && self.lengths[i] == 0) {
+        } else if traits.button || traits.hidden || short || (sides == 4 && self.lengths[i] == 0) {
             frame = [false; 4];
         }
         let line = |side: bool| LengthPercentage::length(if side { 1.0 } else { 0.0 });
@@ -303,7 +316,9 @@ impl Builder<'_> {
         let positioned = fixed || matches!(style.position, Position::Absolute | Position::Relative);
         let mut node = Node::new(Kind::Container, style, i);
         node.frame = frame;
-        node.opaque = node.style.position == Position::Absolute && css::background(css).is_some();
+        node.flipped = traits.flipped;
+        node.by_contents = ["minWidth", "maxWidth"].map(|limit| css::limited_by_contents(css, limit));
+        node.opaque = node.style.position == Position::Absolute && !traits.hidden && css::background(css).is_some();
         node.layer = if positioned { css.get("zIndex").parse().unwrap_or(0) } else { 0 };
         self.push(node)
     }
@@ -445,6 +460,8 @@ impl Builder<'_> {
         style.size = Size::auto();
         style.min_size = Size::auto();
         style.max_size = Size::auto();
+        self.nodes[node].by_contents = [false; 2];
+        let style = &mut self.nodes[node].style;
         style.overflow = taffy::Point { x: Overflow::Visible, y: Overflow::Visible };
     }
 
@@ -465,6 +482,10 @@ impl Builder<'_> {
         while let Some(i) = todo.pop() {
             match &self.page.nodes[i] {
                 Source::Text(_, text) => out.push_str(text),
+                Source::Element(_, _, traits) if traits.hidden => {
+                    // What is inside may be visible all the same.
+                    todo.extend(self.contents[i].iter().rev().filter(|&&c| matches!(self.page.nodes[c], Source::Element(..))));
+                }
                 Source::Element(..) => {
                     if !self.css(i).get("display").starts_with("inline") {
                         out.push(' ');

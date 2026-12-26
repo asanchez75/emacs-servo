@@ -24,6 +24,8 @@ pub struct Look {
     pub field: bool,
     pub dim: bool,
     pub button: bool,
+    /// Takes room without being shown.
+    pub hidden: bool,
 }
 
 /// The value of the CSS property `white-space`.

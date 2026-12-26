@@ -83,7 +83,12 @@ const SKIP = /^(script|style|noscript|template|title|head|link|meta|iframe|objec
 // Menus and panels are often parked beside the window until they are needed, and names
 // of icons are shrunk to a dot that only screen readers find; see `shows` for those.
 const unseen = (e, s) => {
-  const r = e.getBoundingClientRect();
+  const r = e.getBoundingClientRect(), clip = /^rect\((.*)\)$/.exec(s.clip);
+  if (clip) {
+    const [top, right, bottom, left] = clip[1].split(/[ ,]+/).map(parseFloat);
+    if (right - left <= 2 || bottom - top <= 2) return true;
+  }
+  if (/^inset\((50|100)%\)$/.test(s.clipPath)) return true;
   return r.width <= 2 && r.height <= 2 && s.overflowX !== 'visible' || r.width > 0 && r.height > 0 && (r.right <= 0 || r.left >= innerWidth || r.bottom + scrollY <= 0);
 };
 // Text that the style sheet adds, such as separators; not decorations or icon fonts.
@@ -93,14 +98,16 @@ function generated(e, which) {
       /^(absolute|fixed)$/.test(s.position)) return '';
   return m[1].replace(/\\(.)/g, '$1').replace(/[\ue000-\uf8ff]|[\u{f0000}-\u{10ffff}]/gu, '');
 }
-const todo = [[document.body, -1, -1, 'block']];
+// Elements whose size decides about styles inside them (@container), by nesting level.
+const containers = [];
+const todo = [[document.body, -1, -1, 'block', 0]];
 const shows = [];       // For each link or button: [node index, element, whether text was seen in it].
 while (todo.length) {
-  const [n, parent, holder, outer] = todo.pop();
+  const [n, parent, holder, outer, level] = todo.pop();
   if (n.nodeType === 3) {
     if (!n.data) continue;
     nodes.push([parent, n.data]);
-    if (holder >= 0 && n.data.trim())
+    if (holder >= 0 && n.data.trim() && getComputedStyle(n.parentElement || document.body).visibility === 'visible')
       for (let h = holder; h >= 0; h = shows[h].outer) shows[h].seen = true;
     continue;
   }
@@ -110,7 +117,7 @@ while (todo.length) {
   const traits = {}, index = nodes.length, name = n.localName;
   let held = holder;
   nodes.push([parent, 0, traits]);
-  kept.push([index, s, display, outer]);
+  kept.push([index, s, display, outer, level]);
   indexOf.set(n, index);
   if (name === 'br') { traits.br = true; continue; }
   if (name === 'hr') { traits.hr = true; continue; }
@@ -121,7 +128,11 @@ while (todo.length) {
     if (holder >= 0) for (let h = holder; h >= 0; h = shows[h].outer) shows[h].seen = true;
     continue;
   }
+  // Hidden text is recorded because it still takes its room.
   const visible = s.visibility === 'visible';
+  if (!visible) traits.hidden = true;
+  // Turned upside down; its children, turned once more, are then upright in reverse order.
+  if (/^matrix\([\d.e-]+, 0, 0, -/.test(s.transform) && !s.transform.startsWith('matrix(-')) traits.flipped = true;
   if (name === 'a' && typeof n.href === 'string' && n.hasAttribute('href')) {
     traits.link = links.push(n.href) - 1;
     held = shows.push({index, e: n, outer: holder, seen: false, visible}) - 1;
@@ -141,16 +152,23 @@ while (todo.length) {
   const closed = name === 'details' && !n.open;
   let summary = !closed;
   const inside = [];
+  let within = level;
+  if (/size/.test(s.containerType) && !/^(contents|inline)$/.test(display)) {
+    (containers[level] ||= []).push(n);
+    within++;
+  }
+  // An element without a box leaves its place in a flex or grid container to its children.
+  const container = display === 'contents' ? outer : display;
   for (const c of n.childNodes) {
-    if (c.nodeType === 3 ? !(visible && !closed) : c.nodeType !== 1 || SKIP.test(c.localName)) continue;
+    if (c.nodeType === 3 ? closed : c.nodeType !== 1 || SKIP.test(c.localName)) continue;
     if (closed && (summary || c.localName !== 'summary')) continue;
     if (closed) summary = true;
-    inside.push([c, index, held, display]);
+    inside.push([c, index, held, container, within]);
   }
   if (visible && !closed) {
     const before = generated(n, '::before'), after = generated(n, '::after');
-    if (after) todo.push([document.createTextNode(after), index, -1, display]);
-    if (before) inside.unshift([document.createTextNode(before), index, -1, display]);
+    if (after) todo.push([document.createTextNode(after), index, -1, container]);
+    if (before) inside.unshift([document.createTextNode(before), index, -1, container]);
   }
   while (inside.length) todo.push(inside.pop());
 }
@@ -167,6 +185,10 @@ for (const {index, e, seen, visible} of shows) {
 // with a box, and what the page asked for, such as "50%", for one without.  The layout
 // needs the latter, so cell.css removes all boxes while this attribute is set.  Nothing
 // is drawn meanwhile, and the browser's own layout is as before afterwards.
+//
+// Styles that depend on the size of a container (@container) need its box.  So the styles
+// are read by nesting level, and the containers of the levels above have a box of the
+// size that they had.
 
 const four = f => ['Top', 'Right', 'Bottom', 'Left'].map(f);
 const TEXT = {fontWeight: '400', whiteSpace: 'normal', textAlign: 'start', backgroundColor: 'rgba(0, 0, 0, 0)'};
@@ -184,32 +206,55 @@ const ITEM = {alignSelf: 'auto', justifySelf: 'auto', order: '0'};
 const FLEX_ITEM = {...ITEM, flexGrow: '0', flexShrink: '1', flexBasis: 'auto'};
 const GRID_ITEM = {...ITEM, gridColumnStart: 'auto', gridColumnEnd: 'auto', gridRowStart: 'auto', gridRowEnd: 'auto'};
 
-const styles = [], numbers = new Map();
+const styles = [], numbers = new Map(), boxed = [];
+const inner = e => {
+  const s = getComputedStyle(e), px = (...names) => names.reduce((sum, name) => sum + (parseFloat(s[name]) || 0), 0);
+  const edges = s.boxSizing === 'border-box';
+  return [px('width') - (edges ? px('paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth') : 0),
+          px('height') - (edges ? px('paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth') : 0)];
+};
+const sizes = containers.map(level => level.map(inner));
+const levels = Array.from({length: containers.length + 1}, () => []);
+for (const k of kept) levels[k[4]].push(k);
 root.setAttribute('x-cells-measure', '');
 try {
-  for (const [index, s, display, outer] of kept) {
-    const css = display === 'block' ? {} : {display};
-    const read = table => { for (const p in table) { const v = s[p]; if (v && v !== table[p]) css[p] = v; } };
-    read(TEXT);
-    if (display === 'inline' && !nodes[index][2].control) {
-      read(INLINE);
-      const p = s.position, f = s.float;
-      if (p !== 'static') { css.position = p; if (p !== 'relative') { read(BOX); read(PLACED); } }
-      if (f && f !== 'none') { css.float = f; read(BOX); }
-    } else {
-      read(BOX);
-      if (css.position) read(PLACED);
-      if (['Top', 'Right', 'Bottom', 'Left'].some(d => s['border' + d + 'Style'] !== 'none')) read(FRAME);
-      if (/flex/.test(display)) read(FLEX);
-      if (/grid/.test(display)) read(GRID);
+  for (const [level, members] of levels.entries()) {
+    if (level) containers[level - 1].forEach((e, i) => {
+      boxed.push([e, e.hasAttribute('style')]);
+      e.setAttribute('x-cells-box', '');
+      sizes[level - 1][i].forEach((n, axis) => e.style.setProperty('--x-cells-' + 'wh'[axis], n + 'px'));
+    });
+    for (const [index, s, display, outer] of members) {
+      const css = display === 'block' ? {} : {display};
+      const read = table => { for (const p in table) { const v = s[p]; if (v && v !== table[p]) css[p] = v; } };
+      read(TEXT);
+      if (display === 'inline' && !nodes[index][2].control) {
+        read(INLINE);
+        const p = s.position, f = s.float;
+        if (p !== 'static') { css.position = p; if (p !== 'relative') { read(BOX); read(PLACED); } }
+        if (f && f !== 'none') { css.float = f; read(BOX); }
+      } else {
+        read(BOX);
+        if (css.position) read(PLACED);
+        if (['Top', 'Right', 'Bottom', 'Left'].some(d => s['border' + d + 'Style'] !== 'none')) read(FRAME);
+        if (/flex/.test(display)) read(FLEX);
+        if (/grid/.test(display)) read(GRID);
+      }
+      if (/flex/.test(outer)) read(FLEX_ITEM);
+      if (/grid/.test(outer)) read(GRID_ITEM);
+      const key = JSON.stringify(css);
+      if (!numbers.has(key)) numbers.set(key, styles.push(css) - 1);
+      nodes[index][1] = numbers.get(key);
     }
-    if (/flex/.test(outer)) read(FLEX_ITEM);
-    if (/grid/.test(outer)) read(GRID_ITEM);
-    const key = JSON.stringify(css);
-    if (!numbers.has(key)) numbers.set(key, styles.push(css) - 1);
-    nodes[index][1] = numbers.get(key);
   }
 } finally {
+  for (const [e, styled] of boxed) {
+    e.removeAttribute('x-cells-box');
+    e.style.removeProperty('--x-cells-w');
+    e.style.removeProperty('--x-cells-h');
+    // Chrome leaves an empty attribute unless it is read first.
+    if (!styled && e.getAttribute('style') !== null) e.removeAttribute('style');
+  }
   root.removeAttribute('x-cells-measure');
 }
 

@@ -10,3 +10,5 @@ img,svg,video,picture,canvas,iframe,object,embed{display:none!important}
 *,*::before,*::after{animation-duration:1ms!important;animation-delay:0s!important;animation-iteration-count:1!important;transition:none!important}
 /* While snapshot.js reads the styles, no element has a box; see there. */
 html[x-cells-measure] body,html[x-cells-measure] body *{display:contents!important}
+/* Except those that @container rules ask about, which have their real size. */
+html[x-cells-measure] [x-cells-box]{display:block!important;box-sizing:content-box!important;width:var(--x-cells-w)!important;height:var(--x-cells-h)!important;min-width:0!important;max-width:none!important;min-height:0!important;max-height:none!important;padding:0!important;border:0!important}
