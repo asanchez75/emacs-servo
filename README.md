@@ -1,4 +1,4 @@
-# emacs-servo
+# servo.el
 
 Read web pages as text in Emacs, terminal included, with their real column layout.
 A headless [Servo](https://servo.org) loads the page, runs its JavaScript and lays
@@ -15,10 +15,10 @@ Then add to your init file:
 
 ```elisp
 (add-to-list 'load-path "~/claude-code/emacs-servo")
-(autoload 'emacs-servo "emacs-servo" nil t)
+(autoload 'servo "servo" nil t)
 ```
 
-Run `M-x emacs-servo` and type an address or a search.
+Run `M-x servo` and type an address or a search.
 
 ## Keys
 
@@ -40,7 +40,7 @@ With Evil, normal state keeps its movement keys and uses these instead:
 
 ## How it works
 
-- `emacs-servo.el` starts Servo and drives it over WebDriver (plain HTTP + JSON).
+- `servo.el` starts Servo and drives it over WebDriver (plain HTTP + JSON).
 - `cell.css` forces every character into a 10x20 px cell.
 - `extract.js` measures each word, then restores the page's own text nodes.
 - The page is shown as soon as it is stable, then refreshed if scripts change it
@@ -63,4 +63,4 @@ web features, so some sites will not work: use `E` or `&` for those.
 
 ## Tests
 
-    emacs -Q --batch -L . -l test/emacs-servo-tests.el -f ert-run-tests-batch-and-exit
+    emacs -Q --batch -L . -l test/servo-tests.el -f ert-run-tests-batch-and-exit
