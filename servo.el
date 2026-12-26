@@ -6,8 +6,8 @@
 
 ;;; Commentary:
 
-;; `M-x servo' loads a page in a headless Servo (JavaScript included),
-;; lets Servo lay it out on a grid of character cells, and shows the result as
+;; `M-x servo' loads a page in a headless Servo (JavaScript included), lays it
+;; out on a grid of character cells (servo-layout.el), and shows the result as
 ;; plain text with live links.  It works in terminal and graphical Emacs.
 ;;
 ;; Emacs talks to Servo over WebDriver on a loopback port.  Run install.sh once
@@ -20,6 +20,7 @@
 (require 'subr-x)
 (require 'url)
 (require 'url-http)
+(require 'servo-layout)
 
 (defgroup servo nil
   "Text browser with real CSS layout, using Servo."
@@ -53,6 +54,15 @@
   "Sites, with their subdomains, shown through Chrome instead of Servo.
 See servo-chrome.el."
   :type '(repeat string))
+
+(defcustom servo-frames 'page
+  "Which boxes of a page are drawn with lines around them."
+  :type '(choice (const :tag "Those the page gives a border" page)
+                 (const :tag "Every box that holds several things" all)
+                 (const :tag "None" none)))
+
+(defface servo-frame '((t :inherit shadow))
+  "Face for the lines around boxes.")
 
 (defface servo-link '((t :inherit link :underline t))
   "Face for links.  Underlined whatever the theme does with `link'.")
@@ -130,6 +140,7 @@ See servo-chrome.el."
   (interactive)
   (cl-incf servo--generation)
   (when (featurep 'servo-chrome) (servo-chrome--close))
+  (servo-layout-stop)
   (let ((process servo--process))
     ;; Forget the process first, so that its sentinel stays quiet.
     (setq servo--process nil servo--session nil)
@@ -376,9 +387,9 @@ PREVIOUS is the last observed state."
        (servo--later
         0.3 (lambda () (servo--settle deadline state callback)))))))
 
-(defvar servo--extract-script
+(defvar servo--snapshot-script
   (with-temp-buffer
-    (insert-file-contents (expand-file-name "extract.js" servo--dir))
+    (insert-file-contents (expand-file-name "snapshot.js" servo--dir))
     (buffer-string)))
 
 (defun servo--watch (state delays)
@@ -418,28 +429,42 @@ PREVIOUS is the last observed state."
   (car (split-string url "#")))
 
 (defun servo--extract (item &optional then)
-  "Fetch the laid out text and show it, with point at ITEM.
+  "Record the page in the browser, lay it out and show it, with point at ITEM.
 ITEM is an index, a value of `servo--place', or nil for the place the
 address asks for.  Finally call THEN."
   (servo--script
-   servo--extract-script
-   (lambda (json)
-     (let ((page (json-parse-string json :null-object nil :false-object nil)))
-       (with-current-buffer (servo--buffer)
-         (when (and servo--origin
-                    (not (equal (servo--base-url (gethash "url" page))
-                                (servo--base-url (car servo--origin)))))
-           (push servo--origin servo--back)
-           (setq servo--forward nil servo--origin nil item nil))
-         (servo--render page)
-         (let* ((target (gethash "target" page))
-                (item (or item (and (>= target 0) target) 'top)))
-           (servo--goto-item (if (consp item) (car item) item)
-                             (if (consp item) (cdr item) 3))))
-       (servo--set-busy nil)
-       (when (servo--robot-check-p (gethash "title" page) (gethash "url" page))
-         (message "This site wants a robot check that Servo cannot pass.  Press C to use Chrome"))
-       (when then (funcall then))))))
+   servo--snapshot-script
+   (lambda (snapshot) (servo--lay-out snapshot item then))))
+
+(defun servo--lay-out (snapshot item &optional then)
+  "Lay out SNAPSHOT, or the last one if nil, and show it.
+ITEM and THEN are as for `servo--extract'."
+  (let ((generation servo--generation))
+    (servo-layout-request
+     snapshot (with-current-buffer (servo--buffer) servo--columns) servo-frames
+     (lambda (page)
+       (when (= generation servo--generation)
+         (servo--set-busy nil)
+         (if (gethash "error" page)
+             (message "Servo: %s" (gethash "error" page))
+           (servo--show page item)
+           (when then (funcall then))))))))
+
+(defun servo--show (page item)
+  "Show PAGE, an answer of the layout program, with point at ITEM."
+  (with-current-buffer (servo--buffer)
+    (when (and servo--origin
+               (not (equal (servo--base-url (gethash "url" page))
+                           (servo--base-url (car servo--origin)))))
+      (push servo--origin servo--back)
+      (setq servo--forward nil servo--origin nil item nil))
+    (servo--render page)
+    (let* ((target (gethash "target" page))
+           (item (or item (and (>= target 0) target) 'top)))
+      (servo--goto-item (if (consp item) (car item) item)
+                        (if (consp item) (cdr item) 3))))
+  (when (servo--robot-check-p (gethash "title" page) (gethash "url" page))
+    (message "This site wants a robot check that Servo cannot pass.  Press C to use Chrome")))
 
 (defun servo--goto-item (item &optional lines)
   "Move to ITEM, an index or `top', in every window showing the page.
@@ -486,12 +511,41 @@ Font Lock erases `face' in buffers where the user has added keywords, but
 then honours `font-lock-face'; without Font Lock only `face' works."
   (list 'face face 'font-lock-face face))
 
+(defun servo--face (link flags)
+  "Return the faces for text with FLAGS, of link number LINK or -1.
+layout/src/paint.rs defines the flags."
+  (let ((on (lambda (flag) (/= 0 (logand flags flag)))))
+    (delq nil (list (and (funcall on 16) 'shadow)
+                    (cond ((funcall on 8) 'servo-field)
+                          ((funcall on 32) 'servo-button)
+                          ((>= link 0) 'servo-link))
+                    (cond ((funcall on 2) 'servo-heading)
+                          ((funcall on 1) 'bold))))))
+
+(defun servo--insert-item (item index)
+  "Insert the text of ITEM, number INDEX, with its properties."
+  (pcase-let* ((`[,_ ,_ ,text ,link ,flags] item)
+               (start (point))
+               (face (servo--face link flags)))
+    (insert text)
+    (add-text-properties start (point) (list 'servo-item index))
+    (when face (add-text-properties start (point) (servo--face-properties face)))
+    (aset servo--item-positions index start)
+    (when (>= link 0)
+      (add-text-properties start (point) (servo--link-properties link))
+      (let ((old (aref servo--link-positions link)))
+        (when (or (null old) (< start old))
+          (aset servo--link-positions link start))))))
+
 (defun servo--render (page)
-  "Replace the buffer with PAGE, a hash table made by extract.js."
+  "Replace the buffer with PAGE, an answer of the layout program."
   (let* ((inhibit-read-only t)
          (items (gethash "items" page))
-         (order (number-sequence 0 (1- (length items))))
-         (row nil) (column 0) (last-link -1))
+         ;; Everything to insert: [ROW COLUMN TEXT LINK FLAGS] and an index,
+         ;; or [ROW COLUMN TEXT] and nil for a piece of a frame.
+         (parts (nconc (seq-map-indexed #'cons items)
+                       (mapcar #'list (gethash "frames" page))))
+         (row 0) (column 0) (last-link -1))
     (setq servo--links (gethash "links" page)
           servo--anchors (gethash "anchors" page)
           servo--title (replace-regexp-in-string "[[:cntrl:]]+" " " (gethash "title" page))
@@ -499,53 +553,45 @@ then honours `font-lock-face'; without Font Lock only `face' works."
           servo--token (gethash "token" page)
           servo--item-positions (make-vector (length items) nil)
           servo--link-positions (make-vector (length servo--links) nil))
-    (setq order (sort order (lambda (a b)
-                              (let ((x (aref items a)) (y (aref items b)))
+    (setq parts (sort parts (lambda (a b)
+                              (let ((x (car a)) (y (car b)))
                                 (or (< (aref x 0) (aref y 0))
                                     (and (= (aref x 0) (aref y 0))
                                          (< (aref x 1) (aref y 1))))))))
     (erase-buffer)
     (remove-overlays)
-    (dolist (i order)
-      (pcase-let* ((`[,r ,c ,text ,link ,flags] (aref items i))
-                   (text (replace-regexp-in-string "[[:cntrl:]]" "" text))
-                   (heading (/= 0 (logand flags 2)))
-                   (face (delq nil (list (and (/= 0 (logand flags 16)) 'shadow)
-                                         (cond ((/= 0 (logand flags 8)) 'servo-field)
-                                               ((/= 0 (logand flags 32)) 'servo-button)
-                                               ((>= link 0) 'servo-link))
-                                         (cond (heading 'servo-heading)
-                                               ((/= 0 (logand flags 1)) 'bold))))))
-        (unless (eql r row)
-          ;; Keep one blank line where the page has vertical space.
-          (when row (insert (if (> r (1+ row)) "\n\n" "\n")))
-          (setq row r column 0 last-link -1))
-        (let ((gap (cond ((> c column) (- c column))
-                         ;; Overlapping or slightly misplaced words must not merge.
-                         ((and (< c column) (or (/= 0 (logand flags 4)) (> (- column c) 1))) 1)
-                         (t 0)))
+    (pcase-dolist (`(,part . ,index) parts)
+      (let ((link (if index (aref part 3) -1)))
+        (when (> (aref part 0) row)
+          (insert-char ?\n (- (aref part 0) row))
+          (setq row (aref part 0) column 0 last-link -1))
+        (let ((gap (max 0 (- (aref part 1) column)))
               (start (point)))
           (insert-char ?\s gap)
           (when (and (= gap 1) (>= link 0) (= link last-link))
             (add-text-properties start (point)
-                                 (append (servo--face-properties face)
+                                 (append (servo--face-properties (servo--face link (aref part 4)))
                                          (servo--link-properties link))))
-          (setq column (+ column gap) start (point))
-          (insert text)
-          (setq column (+ column (string-width text)) last-link link)
-          (add-text-properties start (point) (list 'servo-item i))
-          (when face (add-text-properties start (point) (servo--face-properties face)))
-          (aset servo--item-positions i start)
-          (when (>= link 0)
-            (add-text-properties start (point) (servo--link-properties link))
-            (let ((old (aref servo--link-positions link)))
-              (when (or (null old) (< start old))
-                (aset servo--link-positions link start)))))))
+          (setq start (point))
+          (if index (servo--insert-item part index)
+            (insert (aref part 2))
+            (add-text-properties start (point)
+                                 (append '(servo-frame t) (servo--face-properties 'servo-frame))))
+          (setq column (+ column gap (string-width (aref part 2))) last-link link))))
     (if (zerop (length items))
         (insert "(No text on this page.  E: try eww, &: open in your browser)")
       (insert "\n"))
     (goto-char (point-min))
     (set-buffer-modified-p nil)))
+
+(defun servo--copied-text (beg end &optional delete)
+  "Return the text from BEG to END without the lines drawn around it.
+DELETE is as for `filter-buffer-substring-function'."
+  (let ((text (buffer-substring--filter beg end delete)))
+    (dotimes (i (length text))
+      (when (get-text-property i 'servo-frame text)
+        (aset text i ?\s)))
+    (replace-regexp-in-string "[ \t]+$" "" text)))
 
 ;;; Commands
 
@@ -629,6 +675,19 @@ then honours `font-lock-face'; without Font Lock only `face' works."
   (servo--load (or servo-url servo--requested-url
                    (user-error "No page to reload"))
                (servo--item-at-point)))
+
+(defun servo-cycle-frames ()
+  "Switch between the page's own borders, lines around every box, and none."
+  (interactive nil servo-mode)
+  (unless servo-url (user-error "No page"))
+  (when servo--busy (user-error "Wait until the page is ready"))
+  (setq servo-frames (pcase servo-frames ('page 'all) ('all 'none) (_ 'page)))
+  (servo--set-busy "Drawing")
+  (servo--lay-out nil (servo--place)
+                  (lambda ()
+                    (message "Lines: %s" (pcase servo-frames
+                                           ('page "the page's own borders")
+                                           ('all "every box") (_ "none"))))))
 
 (defun servo-use-chrome ()
   "Show this page through Chrome, and its site from now on in this session."
@@ -765,6 +824,7 @@ then honours `font-lock-face'; without Font Lock only `face' works."
   "w" #'servo-copy-url
   "E" #'servo-eww
   "C" #'servo-use-chrome
+  "D" #'servo-cycle-frames
   "&" #'servo-open-externally
   "K" #'servo-kill)
 
@@ -787,6 +847,7 @@ then honours `font-lock-face'; without Font Lock only `face' works."
                     "yu" #'servo-copy-url
                     "E" #'servo-eww
                     "C" #'servo-use-chrome
+                    "D" #'servo-cycle-frames
                     "&" #'servo-open-externally
                     "q" #'quit-window
                     "K" #'servo-kill))
@@ -811,6 +872,7 @@ Commands such as `evil-append' enter insert state even in a read-only buffer."
 \\{servo-mode-map}"
   (setq truncate-lines t
         bidi-paragraph-direction 'left-to-right
+        filter-buffer-substring-function #'servo--copied-text
         header-line-format '(:eval (servo--header)))
   (buffer-disable-undo)
   ;; Runs after `global-display-line-numbers-mode' has turned itself on here.
@@ -941,6 +1003,7 @@ If THEN is non-nil, call it on success instead of refreshing."
     ("Pages" (servo) "open an address or search")
     (nil (servo-back servo-forward) "back / forward")
     (nil (servo-reload) "reload")
+    (nil (servo-cycle-frames) "lines: page's own borders / every box / none")
     ("Elsewhere" (servo-use-chrome) "show this site through Chrome")
     (nil (servo-eww) "open page in eww")
     (nil (servo-open-externally) "open link or page in your desktop browser")

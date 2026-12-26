@@ -2,7 +2,8 @@
 
 ;; Run: emacs -Q --batch -L . -L DIR-OF-WEBSOCKET -l test/servo-chrome-tests.el --eval '(ert-run-tests-batch-and-exit "^sct-")'
 ;; Starts a throwaway headless Chrome with the browser-gt extension, and opens
-;; only local pages in it.  Needs Node, and browser-gt's port to be free.
+;; only local pages in it.  Needs Node.  A copy of the extension uses a port of its
+;; own, so that a Chrome that is in use does not connect to the tests.
 
 (require 'servo-tests)
 (require 'servo-chrome)
@@ -28,11 +29,11 @@ new MutationObserver(() => fetch('/touched')).observe(document, {childList: true
 setInterval(() => document.adoptedStyleSheets.length && fetch('/touched'), 20);
 setTimeout(() => location.reload(), 700)</script>")
                 (cons "" "<title>In</title><p>PASSED-CHECK")))
-    ("/attack" (cons "" "<title>X</title><p id=o>wait<script>
-const w = new WebSocket('ws://127.0.0.1:9130');
+    ("/attack" (cons "" (format "<title>X</title><p id=o>wait<script>
+const w = new WebSocket('ws://127.0.0.1:%d');
 w.onopen = () => w.send(JSON.stringify({id: '1', name: 'SCT', payload: {via: 'socket'}}));
 w.onclose = () => o.textContent = 'SOCKET-CLOSED';
-setTimeout(() => postMessage({source: 'browser-gt', name: 'SCT', payload: {via: 'relay'}}, '*'), 300)</script>"))
+setTimeout(() => postMessage({source: 'browser-gt', name: 'SCT', payload: {via: 'relay'}}, '*'), 300)</script>" sct--port)))
     (_ '("" . "<title>none</title>"))))
 
 (defun sct--serve ()
@@ -50,12 +51,21 @@ setTimeout(() => postMessage({source: 'browser-gt', name: 'SCT', payload: {via: 
 
 (defvar sct--server (sct--serve))
 (defvar sct--dir (make-temp-file "servo-chrome-test" t))
+(defvar sct--port (servo--free-port))
+(setq browser-gt-port sct--port)
+(copy-directory (expand-file-name "extension/build/chrome" servo-chrome-browser-gt-directory)
+                (concat sct--dir "/extension") nil t t)
+(let ((file (concat sct--dir "/extension/src/ws-client.js")))
+  (with-temp-file file
+    (insert-file-contents file)
+    (while (search-forward "127.0.0.1:9130" nil t)
+      (replace-match (format "127.0.0.1:%d" sct--port) t t))))
 (defvar sct--ready nil "Non-nil once the test Chrome has set up the extension.")
 (defvar sct--chrome
   (make-process :name "sct-chrome" :noquery t :buffer nil
                 :filter (lambda (_ text) (when (string-search "toggle ok" text) (setq sct--ready t))) :connection-type 'pipe
                 :command (list "node" (concat est--pages "../chrome.mjs") (concat sct--dir "/profile") "55"
-                               (expand-file-name "extension/build/chrome" servo-chrome-browser-gt-directory))))
+                               (concat sct--dir "/extension"))))
 (add-hook 'kill-emacs-hook
           (lambda () (when (process-live-p sct--chrome) (signal-process sct--chrome 'TERM) (sleep-for 0.5))
             (ignore-errors (delete-directory sct--dir t))))

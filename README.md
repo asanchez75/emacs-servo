@@ -1,15 +1,17 @@
 # servo.el
 
 Read web pages as text in Emacs, terminal included, with their real column layout.
-A headless [Servo](https://servo.org) loads the page, runs its JavaScript and lays
-it out on a grid of character cells. Emacs shows the result with live links.
+A headless [Servo](https://servo.org) loads the page and runs its JavaScript; a small
+program lays it out on a grid of character cells, borders included. Emacs shows the
+result with live links.
 
 ## Install
 
-Linux x86_64 only. Needs Emacs 29.1+, `curl`, a C compiler and a monospace font
-(Liberation Mono preferred).
+Linux x86_64 only. Needs Emacs 29.1+, `curl`, a C compiler, [Rust](https://rustup.rs)
+1.88+ and a monospace font (Liberation Mono preferred).
 
-    ./install.sh          # downloads Servo 0.9.0 (47 MB), checks its SHA-256
+    ./install.sh          # downloads Servo 0.9.0 (47 MB), checks its SHA-256,
+                          # and builds the layout program
 
 Then add to your init file:
 
@@ -34,12 +36,13 @@ Run `M-x servo` and type an address or a search.
 | `w` | Copy address of link or page |
 | `E` | Open page in eww |
 | `C` | Show this site through Chrome (see below) |
+| `D` | Lines: the page's own borders, every box, or none |
 | `&` | Open link or page in the desktop browser |
 | `q` / `K` | Hide the buffer / stop Servo |
 
 With Evil, normal state keeps its movement keys and uses these instead:
 `RET`, `TAB`, `S-TAB`, `i`, `s`, `H` / `L` back / forward, `o` open, `gr` reload,
-`yu` copy address, and `E`, `C`, `&`, `q`, `K` as above.
+`yu` copy address, and `E`, `C`, `D`, `&`, `q`, `K` as above.
 
 `C-h m` on a page lists the keys that apply to your setup.
 
@@ -81,10 +84,29 @@ Good to know:
 
 ## How it works
 
-- `servo.el` starts Servo and drives it over WebDriver (plain HTTP + JSON).
-- `cell.css` forces every character into a 10x20 px cell.
-- `act.js` fills in and submits forms from inside the page.
-- `extract.js` measures each word, then restores the page's own text nodes.
+Each part has one job, and hands its result to the next:
+
+| Part | Job |
+|---|---|
+| Servo, or Chrome | Loads the page, runs its scripts, decides which styles apply |
+| `cell.css` | Tells the browser that every letter is 10x20 px |
+| `snapshot.js` | Records the visible content and its styles, as JSON |
+| `layout/` (Rust) | Turns that into words and lines at rows and columns |
+| `servo.el` | Shows them, handles keys, drives Servo over WebDriver |
+| `servo-layout.el`, `servo-chrome.el` | Talk to the layout program, and to Chrome |
+| `act.js` | Fills in and submits forms from inside the page |
+
+The layout program knows nothing about browsers or Emacs: it reads one line of JSON and
+writes another (`layout/src/main.rs`). [Taffy](https://github.com/DioxusLabs/taffy) places
+blocks, flex, grid, floats and positioned boxes. The rest is ours: `css.rs` turns pixels
+into cells, `boxes.rs` decides what becomes a box (tables included), `text.rs` breaks
+lines, `paint.rs` draws.
+
+Letters here are wider than pages expect, and nothing can scroll inside a page of text.
+So, unlike a browser, it never cuts or covers words to keep a size: boxes grow, text that
+should stay on one line wraps when there is no room, and boxes fixed to the window go
+before or after the page. Rows that say nothing new are left out.
+
 - The page is shown as soon as it is stable, then refreshed if scripts change it
   within a few seconds.
 
@@ -100,12 +122,14 @@ Good to know:
 
 ## Limits
 
-No file uploads, images, video or shadow DOM content. Some sites, Google search among
+No file uploads, images, video or shadow DOM content. Newspaper columns, transforms and
+right-to-left layout are ignored. Some sites, Google search among
 them, may ask for a robot check that needs a normal browser. One page at a time. Servo lacks some
 web features, so some sites will not work: use `E` or `&` for those.
 
 ## Tests
 
+    cargo test --release --manifest-path layout/Cargo.toml
     emacs -Q --batch -L . -l test/servo-tests.el -f ert-run-tests-batch-and-exit
     emacs -Q --batch -L . -L test -L DIR-OF-WEBSOCKET -l test/servo-chrome-tests.el \
       --eval '(ert-run-tests-batch-and-exit "^sct-")'      # needs Node and Chrome

@@ -1,0 +1,11 @@
+<!doctype html><title>Frames</title>
+<style>
+.box { border: 1px solid #888; padding: 0 10px; margin-bottom: 20px }
+.half { width: 50% }
+.list span + span::before { content: " \00b7  " }
+</style>
+<div class="box">A framed paragraph with enough words.</div>
+<p><a href="#x">
+<span style="position:absolute;width:1px;height:1px;overflow:hidden">Log in</span></a></p>
+<div class="half">half as wide</div>
+<p class="list"><span>one</span><span>two</span></p>

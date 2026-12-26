@@ -243,7 +243,7 @@ The character grid is applied only while a page is being measured."
    (concat
     "(() => { const run = () => (function() {" script "\n}).apply(null, "
     (json-serialize (vconcat args)) ");\n"
-    (if (not (eq script servo--extract-script)) "return run(); })()"
+    (if (not (eq script servo--snapshot-script)) "return run(); })()"
       (concat
        "const sheet = new CSSStyleSheet(), before = [...document.adoptedStyleSheets];"
        "sheet.replaceSync(" (json-serialize (servo-chrome--style)) ");"

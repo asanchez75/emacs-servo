@@ -1,10 +1,7 @@
-/* User stylesheet: make every character occupy a fixed 10x20px cell, so
-   Servo's own CSS layout lands directly on a text grid. */
+/* User stylesheet: the page is styled for a device whose only font fills cells of
+   10x20px, so that units such as em and ch mean cells (see layout/src/css.rs). */
 *,*::before,*::after{font-family:"Liberation Mono","DejaVu Sans Mono",monospace!important;font-size:16.663px!important;line-height:20px!important;letter-spacing:0!important;word-spacing:0!important;text-indent:0!important}
 sub,sup{vertical-align:baseline!important;position:static!important}
 img,svg,video,picture,canvas,iframe,object,embed{display:none!important}
-/* Temporary measuring wrappers added by extract.js. */
-x-t,x-w{display:inline!important;margin:0!important;padding:0!important;border:0!important;position:static!important;float:none!important;transform:none!important;white-space:inherit!important}
-x-w.wide{display:inline-block!important;width:20px!important;height:20px!important;overflow:visible!important;vertical-align:top!important}
-/* Room for "[x]" and "(•)". */
-input[type=checkbox],input[type=radio]{width:30px!important;min-width:30px!important;height:20px!important}
+/* While snapshot.js reads the styles, no element has a box; see there. */
+html[x-cells-measure] body,html[x-cells-measure] body *{display:contents!important}

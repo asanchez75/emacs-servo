@@ -302,5 +302,45 @@
       (servo-reload)
       (should (equal loaded '("http://b.test/" "http://a.test/"))))))
 
+;;; Frames
+
+(ert-deftest est-frames-can-be-switched-and-are-not-copied ()
+  (let ((servo-frames 'page))
+    (est--with-page "frames.html"
+      (est--find "┌──") (est--find "│ A framed paragraph")
+      (should (get-text-property (point) 'servo-frame))
+      (let ((copy (filter-buffer-substring (point-min) (point-max))))
+        (should (string-match-p "A framed paragraph" copy))
+        (should-not (string-match-p "[│─┌┐└┘]" copy))
+        (should-not (string-match-p " $" copy)))
+      (servo-cycle-frames) (est--wait) (should (eq servo-frames 'all))
+      (est--find "│")
+      (servo-cycle-frames) (est--wait) (should (eq servo-frames 'none))
+      (goto-char (point-min))
+      (should-not (re-search-forward "[│─┌┐└┘]" nil t))
+      (est--find "A framed paragraph"))))
+
+(ert-deftest est-style-sheet-text-and-page-left-alone ()
+  (est--with-page "frames.html"
+    (est--find "one · two")
+    ;; A link that names itself only to screen readers.
+    (est--find "[Log in]")
+    ;; The page's own script saw the browser's layout before and after.
+    (let (result)
+      (servo--script "return document.documentElement.attributes.length + ' ' + document.querySelector('.half').getBoundingClientRect().width"
+                     (lambda (value) (setq result value)))
+      (while (not result) (accept-process-output nil 0.05))
+      (should (equal result "0 382")))))
+
+(ert-deftest est-layout-program-failure-is-reported ()
+  (est--with-page "frames.html"
+    (servo--set-busy "Testing")
+    (servo--lay-out "{}" 'top)
+    (est--wait)
+    (est--find "A framed paragraph")
+    (delete-process servo-layout--process)
+    (servo-reload) (est--wait)
+    (est--find "A framed paragraph")))
+
 (provide 'servo-tests)
 ;;; servo-tests.el ends here

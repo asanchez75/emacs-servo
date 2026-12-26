@@ -18,3 +18,6 @@ rm -rf vendor/servo
 mv "$tmp/servo" vendor/servo
 mv "$tmp/localbind.so" vendor/localbind.so
 echo "Installed Servo $VERSION in $PWD/vendor"
+command -v cargo >/dev/null || { echo "Install Rust (https://rustup.rs), then run: cargo build --release --locked --manifest-path $PWD/layout/Cargo.toml" >&2; exit 1; }
+cargo build --release --locked --manifest-path layout/Cargo.toml
+echo "Built the layout program"
