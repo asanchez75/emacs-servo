@@ -53,6 +53,9 @@ own menus, so they are off unless you want them.  Set this before loading."
 (declare-function websocket-close "ext:websocket")
 
 (defvar servo-chrome--tab nil "Id of the Chrome tab that Emacs shows.")
+(defvar servo-chrome--timer nil "Timer that looks for changes made in Chrome.")
+(defvar servo-chrome--followed nil
+  "Address last followed.  Not followed twice, in case the page gives another.")
 
 ;;; Connection
 
@@ -175,7 +178,9 @@ TOLD is non-nil once the user has been told about a check."
                  (servo-chrome--request "CLOSE_TAB" `(:id ,old) #'ignore #'ignore)))
              (servo--later 0.3 (lambda ()
                                  (servo-chrome--when-ready
-                                  (lambda (_) (funcall callback)))))))))))))
+                                  (lambda (_) (funcall callback))))))))))))
+  (unless (timerp servo-chrome--timer)
+    (setq servo-chrome--timer (run-at-time 1 1 #'servo-chrome--follow))))
 
 (defun servo-chrome--leave (url from callback)
   "Send the tab from address FROM to URL, then call CALLBACK."
@@ -201,6 +206,39 @@ TOLD is non-nil once the user has been told about a check."
                       (funcall callback))))))))
          (servo--later 0.2 #'arrived)))
      t)))
+
+;;; Following the tab
+
+(defun servo-chrome--follow ()
+  "Show the page of Emacs's tab if the tab has gone to another address.
+The user may have moved it in Chrome, or a script of the page did."
+  (cond
+   ((not (and servo-chrome--tab servo--chrome (get-buffer "*servo*")))
+    (cancel-timer servo-chrome--timer)
+    (setq servo-chrome--timer nil servo-chrome--followed nil))
+   ((and (not servo--busy) (get-buffer-window "*servo*" 'visible)
+         (not (servo--occupied-p)) (browser-gt-connected-clients))
+    (servo-chrome--request
+     "GET_ALL_TABS" nil
+     (lambda (tabs)
+       (when-let* ((tab (cl-find servo-chrome--tab tabs
+                                 :key (lambda (tab) (plist-get tab :id))))
+                   (url (plist-get tab :url))
+                   ((not servo--busy))
+                   ((not (servo--occupied-p))))
+         (with-current-buffer (servo--buffer)
+           (cond
+            ((equal (servo--base-url url) (servo--base-url (or servo-url "")))
+             (setq servo-chrome--followed nil))
+            ((and (string-match-p "\\`https?:" url)
+                  (equal (plist-get tab :status) "complete")
+                  (not (equal url servo-chrome--followed)))
+             (setq servo-chrome--followed url
+                   servo--origin (cons servo-url (servo--item-at-point)))
+             (cl-incf servo--generation)
+             (servo--set-busy "Following Chrome")
+             (servo--refresh 'top servo-watch-delays))))))
+     #'ignore))))
 
 ;;; Running code in the page
 

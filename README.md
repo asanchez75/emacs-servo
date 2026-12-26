@@ -82,6 +82,9 @@ This uses [browser-gt](https://github.com/dmgerman/browser-gt), unmodified, and 
 
 Good to know:
 
+- Emacs and its Chrome tab stay together. Follow a link, search or go back in that tab and
+  Emacs shows the new page within a second or two, unless you are typing, searching or
+  selecting text in Emacs. Your other tabs are never followed.
 - Do not load the extension in your everyday profile: Emacs could then read your tabs.
 - browser-gt has no password. `servo-chrome.el` makes it refuse connections from web
   pages, but other programs on this machine can still connect.

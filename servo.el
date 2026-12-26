@@ -353,12 +353,7 @@ If the address changes afterwards, this goes into the history.")
           servo--requested-url url))
   (servo--set-busy (format "Loading %s" url))
   (let ((show (lambda (&rest _)
-                (servo--settle (+ (float-time) servo-max-wait) nil
-                               (lambda (state)
-                                 (servo--extract
-                                  item
-                                  (lambda ()
-                                    (servo--watch state servo-watch-delays))))))))
+                (servo--refresh item servo-watch-delays))))
     (if (setq servo--chrome (servo--chrome-site-p url))
         (progn
           (require 'servo-chrome)
@@ -407,14 +402,35 @@ PREVIOUS is the last observed state."
         servo--state-script nil
         (lambda (new)
           (cond ((equal new state) (servo--watch state (cdr delays)))
-                ;; Never redraw under a selection or a search.
-                ((with-current-buffer (servo--buffer)
-                   (or (region-active-p) isearch-mode))
+                ((servo--occupied-p)
                  (servo--watch state (cdr delays)))
                 (t (servo--extract
                     (servo--place)
                     (lambda () (servo--watch new (cdr delays)))))))
         #'ignore)))))
+
+(defun servo--occupied-p ()
+  "Non-nil if redrawing the page now would disturb the user.
+That is while something is selected, searched or typed."
+  (or (active-minibuffer-window)
+      (with-current-buffer (servo--buffer)
+        (or (region-active-p) isearch-mode))
+      ;; A large text field being filled in.
+      (cl-some (lambda (window)
+                 (with-current-buffer (window-buffer window)
+                   (bound-and-true-p string-edit-mode)))
+               (window-list))))
+
+(defun servo--refresh (place delays &optional then)
+  "Show what the browser shows now, once it settles, with point at PLACE.
+Call THEN, and check for later changes after each of DELAYS.  If the address
+is new, the page of `servo--origin' goes to the history."
+  (servo--settle
+   (+ (float-time) servo-max-wait) nil
+   (lambda (state)
+     (servo--extract place (lambda ()
+                             (when then (funcall then))
+                             (servo--watch state delays))))))
 
 (defun servo--place ()
   "Return the reading place: (ITEM . LINES-BELOW-WINDOW-START), or `top'."
@@ -908,24 +924,26 @@ If THEN is non-nil, call it on success instead of refreshing."
        servo--act-script
        (lambda (result)
          (cond
+          ((equal result "stale")
+           (servo--refresh place servo-watch-delays
+                           (lambda () (message "The page had changed; it is up to date now, try again"))))
           ((not (equal result "ok"))
            (servo--set-busy nil)
            (message "Servo: %s" (servo--clean (or result "no answer"))))
           (then (funcall then))
-          (t (servo--settle
-              (+ (float-time) servo-max-wait) nil
-              (lambda (state)
-                (servo--extract
-                 place (lambda () (servo--watch state servo-action-watch-delays))))))))
+          (t (servo--refresh place servo-action-watch-delays))))
        servo--token (gethash "id" control) action value))))
 
 (defun servo--set-field (control value)
   "Type VALUE into CONTROL; submit if it is the only text field of its form."
-  (servo--act control "set" value
-              (and (gethash "single" control)
-                   (not (equal (gethash "kind" control) "area"))
-                   (not (string-empty-p value))
-                   (lambda () (servo--act control "enter")))))
+  (if (and (string-empty-p value) (equal (or (gethash "value" control) "") ""))
+      ;; Some pages search as soon as they are told that a field changed.
+      (message "Nothing typed")
+    (servo--act control "set" value
+                (and (gethash "single" control)
+                     (not (equal (gethash "kind" control) "area"))
+                     (not (string-empty-p value))
+                     (lambda () (servo--act control "enter"))))))
 
 (defun servo--read-options (control)
   "Ask for options of the menu CONTROL and return their indexes as a vector."

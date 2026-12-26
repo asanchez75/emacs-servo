@@ -1,10 +1,10 @@
 // Copyright (C) 2026 Adam Sanchez
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Runs inside the page: act on a form control found earlier by extract.js.
+// Runs inside the page: act on a form control found earlier by snapshot.js.
 // Arguments: page token, control id, action, value.  Returns 'ok' or a reason.
 const [token, id, action, value] = arguments;
 const e = window.__servo && String(performance.timeOrigin) === token ? window.__servo.els[id] : null;
-if (!e || !e.isConnected) return 'the page has changed, reload it with g';
+if (!e || !e.isConnected) return 'stale';
 if (e.disabled) return 'this control is disabled';
 const fire = t => e.dispatchEvent(new Event(t, {bubbles: true}));
 // Leaving the page from inside a WebDriver call can hang Servo, so do it after.

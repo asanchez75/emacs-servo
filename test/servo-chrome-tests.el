@@ -20,6 +20,8 @@
     ("/form.html" (cons "" (with-temp-buffer
                              (insert-file-contents (concat est--pages "form.html")) (buffer-string))))
     ("/a" (cons "" "<title>A</title><p>PAGE-A <a href=/b>to b</a> <a href='#far'>down</a><div style='height:3000px'></div><p id=far>FAR"))
+    ;; Leaves by itself: after a change of the field, and only later than Emacs watches.
+    ("/auto" (cons "" "<title>Auto</title><p>PAGE-AUTO <input aria-label=Find onchange=\"setTimeout(() => location = '/b', 1500)\"><button onclick=\"document.title = 'pressed'\">Press</button>"))
     ("/b" (cons "" "<title>B</title><p>PAGE-B"))
     ;; Strict CSP, and a page style that fights the character grid.
     ("/csp" (cons "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\n"
@@ -146,6 +148,51 @@ setTimeout(() => postMessage({source: 'browser-gt', name: 'SCT', payload: {via: 
     (browser-gt-request "CLOSE_TAB" (list :id servo-chrome--tab))
     (servo-reload) (est--wait) (est--find "PAGE-A")
     (kill-buffer) (should-not servo-chrome--tab)))
+
+;;; Following Chrome
+
+(defun sct--in-chrome (code)
+  "Run CODE in the tab, as if the user had done something in Chrome."
+  (browser-gt-request "EVAL_IN_ACTIVE_TAB" (list :code code :tabId servo-chrome--tab)))
+
+(ert-deftest sct-8-emacs-follows-a-late-change ()
+  (sct--with-page "/auto"
+    (est--find "PAGE-AUTO")
+    (let ((servo-action-watch-delays nil))
+      (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "x")))
+        (est--find "[") (servo-follow) (est--await "PAGE-B")))
+    (est--wait)
+    (should (string-suffix-p "/b" servo-url))
+    ;; The page left behind is in the history.
+    (servo-back) (est--wait) (est--find "PAGE-AUTO")))
+
+(ert-deftest sct-9-emacs-follows-chrome-but-not-while-typing ()
+  (sct--with-page "/a"
+    (accept-process-output nil 4)          ; Past the checks after loading.
+    (cl-letf (((symbol-function 'active-minibuffer-window) #'selected-window))
+      (sct--in-chrome "setTimeout(() => { location = '/b' }, 0); 1")
+      (let ((end (+ (float-time) 3)))
+        (while (< (float-time) end) (accept-process-output nil 0.1)))
+      (est--find "PAGE-A"))
+    (est--await "PAGE-B")))
+
+(ert-deftest sct-10-entering-nothing-does-nothing ()
+  (sct--with-page "/auto"
+    (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "")))
+      (est--find "[") (servo-follow))
+    (let ((end (+ (float-time) 3)))
+      (while (< (float-time) end) (accept-process-output nil 0.1)))
+    (est--find "PAGE-AUTO")))
+
+(ert-deftest sct-11-stale-page-is-refreshed ()
+  (sct--with-page "/auto"
+    (accept-process-output nil 4)
+    ;; Same address, so there is nothing to follow, but another page.
+    (sct--in-chrome "setTimeout(() => location.reload(), 0); 1")
+    (accept-process-output nil 1)
+    (est--find "Press") (servo-follow) (est--wait)
+    (est--find "Press") (servo-follow) (est--wait)
+    (should (equal servo--title "pressed"))))
 
 (provide 'servo-chrome-tests)
 ;;; servo-chrome-tests.el ends here
