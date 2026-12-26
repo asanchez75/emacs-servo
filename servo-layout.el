@@ -15,7 +15,7 @@
 (require 'subr-x)
 
 (defcustom servo-layout-program
-  (expand-file-name "layout/target/release/cellpage"
+  (expand-file-name "vendor/cellpage"
                     (file-name-directory (or load-file-name buffer-file-name default-directory)))
   "Path of the program that lays out pages.  Built by install.sh."
   :type 'file

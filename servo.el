@@ -3,7 +3,7 @@
 ;; Copyright (C) 2026 Adam Sanchez
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
-;; Version: 0.1
+;; Version: 0.1.0
 ;; Package-Requires: ((emacs "29.1"))
 ;; Keywords: hypermedia, web
 
@@ -156,7 +156,9 @@ See servo-chrome.el."
     (setq servo--process nil servo--session nil)
     (cl-incf servo--generation)
     (servo--set-busy nil)
-    (message "Servo stopped unexpectedly; press g to restart it and reload")))
+    (message (if (= (process-exit-status process) 127) ; The dynamic loader gave up.
+                 "Servo needs system libraries that are missing; see Install in README.md"
+               "Servo stopped unexpectedly; press g to restart it and reload"))))
 
 (defun servo--start ()
   "Start servoshell."

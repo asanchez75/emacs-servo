@@ -7,16 +7,25 @@ result with live links.
 
 ## Install
 
-Linux x86_64 only. Needs Emacs 29.1+, `curl`, a C compiler, [Rust](https://rustup.rs)
-1.88+ and a monospace font (Liberation Mono preferred).
+Linux x86_64 only, with glibc 2.35+ (Ubuntu 22.04, Debian 12 or later) and Emacs 29.1+.
+Servo also needs a few system libraries and a monospace font. On Debian and Ubuntu:
+
+    sudo apt install libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 libgstreamer-plugins-bad1.0-0 \
+      libgstreamer-gl1.0-0 libfontconfig1 fonts-liberation ca-certificates
+
+**Ready to use:** unpack `emacs-servo-VERSION-linux-x86_64.tar.gz` from the
+[releases](https://github.com/asanchez75/emacs-servo/releases). It contains Servo and
+everything else; nothing is downloaded or compiled.
+
+**From source:** needs `curl`, a C compiler and [Rust](https://rustup.rs) 1.88+.
 
     ./install.sh          # downloads Servo 0.9.0 (47 MB), checks its SHA-256,
                           # and builds the layout program
 
-Then add to your init file:
+Then add the directory to your init file:
 
 ```elisp
-(add-to-list 'load-path "~/claude-code/emacs-servo")
+(add-to-list 'load-path "~/path/to/emacs-servo")
 (autoload 'servo "servo" nil t)
 ```
 
@@ -134,7 +143,13 @@ web features, so some sites will not work: use `E` or `&` for those.
     emacs -Q --batch -L . -L test -L DIR-OF-WEBSOCKET -l test/servo-chrome-tests.el \
       --eval '(ert-run-tests-batch-and-exit "^sct-")'      # needs Node and Chrome
 
+## Releases
+
+Set `Version:` in `servo.el`, commit, and push a tag of the same name (`v0.1.0`). GitHub
+then runs `install.sh` and `package.sh`, tests the package on a clean system, and prepares
+a draft release for you to publish. To try it here: `./install.sh && ./package.sh`.
+
 ## Licence
 
-[GPL-3.0-or-later](LICENSE). Servo (MPL-2.0) is downloaded separately and is not part of
-this repository.
+[GPL-3.0-or-later](LICENSE). Servo (MPL-2.0) is not part of this repository; releases
+contain its unmodified official build, and the notices of all libraries in `THIRD-PARTY`.

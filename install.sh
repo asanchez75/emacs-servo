@@ -1,13 +1,14 @@
 #!/bin/sh
 # Copyright (C) 2026 Adam Sanchez
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Download the pinned Servo release, verify it, and build the loopback shim.
+# Fill vendor/: download the pinned Servo release, verify it, and build our two programs.
 # Usage: ./install.sh [already-downloaded servo-x86_64-linux-gnu.tar.gz]
 set -eu
 VERSION=v0.9.0
 SHA256=c4426acafa27794883e852bda70a68abf04e26dbe1ffe8d8099571bba3bac9ab
 cd "$(dirname "$0")"
 [ "$(uname -sm)" = "Linux x86_64" ] || { echo "Only Linux x86_64 is supported." >&2; exit 1; }
+command -v cargo >/dev/null || { echo "Install Rust (https://rustup.rs), then run this again" >&2; exit 1; }
 mkdir -p vendor
 tmp=$(mktemp -d "$PWD/vendor/tmp.XXXXXX"); trap 'rm -rf "$tmp"' EXIT
 if [ $# -ge 1 ]; then cp "$1" "$tmp/servo.tar.gz"
@@ -20,6 +21,6 @@ rm -rf vendor/servo
 mv "$tmp/servo" vendor/servo
 mv "$tmp/localbind.so" vendor/localbind.so
 echo "Installed Servo $VERSION in $PWD/vendor"
-command -v cargo >/dev/null || { echo "Install Rust (https://rustup.rs), then run: cargo build --release --locked --manifest-path $PWD/layout/Cargo.toml" >&2; exit 1; }
 cargo build --release --locked --manifest-path layout/Cargo.toml
+install -m 755 layout/target/release/cellpage vendor/cellpage
 echo "Built the layout program"
