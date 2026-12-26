@@ -92,6 +92,16 @@ fn flexible_items_share_the_room() {
 }
 
 #[test]
+fn both_names_of_an_alignment() {
+    for name in ["flex-end", "flow-end"] {
+        let mut page = Page::new(json!({}));
+        let row = page.element(0, json!({"display": "flex", "justifyContent": name}), json!({}));
+        page.block(row, json!({}), "right");
+        assert_eq!(page.draw(12, Frames::Page), "       right");
+    }
+}
+
+#[test]
 fn frames_have_room_of_their_own() {
     let mut page = Page::new(json!({}));
     page.block(0, bordered(json!({"paddingLeft": "10px", "paddingRight": "10px"})), "a frame around several words");
@@ -191,6 +201,58 @@ fn rows_that_say_nothing_are_left_out() {
     page.block(frame, json!({}), "end");
     let expected = "┌───────────────────────┐\n│enough text for a frame│\n│                       │\n│end                    │\n└───────────────────────┘";
     assert_eq!(page.draw(25, Frames::Page), expected);
+}
+
+#[test]
+fn boxes_grow_to_their_longest_word() {
+    // A rail for icons, whose names are shown instead.
+    let mut page = Page::new(json!({}));
+    let row = page.element(0, json!({"display": "flex"}), json!({}));
+    let rail = page.element(row, json!({"display": "flex", "flexDirection": "column", "alignItems": "center", "width": "40px"}), json!({}));
+    page.element(rail, json!({"display": "flex", "width": "40px", "height": "40px"}), json!({"button": true, "link": 0, "label": "New talk"}));
+    page.element(rail, json!({"display": "flex", "width": "40px", "height": "40px"}), json!({"button": true, "link": 0, "label": "Settings"}));
+    page.block(row, json!({}), "page");
+    assert_eq!(page.draw(20, Frames::Page), "[New talk]page\n[Settings]");
+}
+
+#[test]
+fn boxes_do_not_grow_out_of_the_page() {
+    let mut page = Page::new(json!({}));
+    page.block(0, json!({"width": "40px"}), "incomprehensibilities");
+    assert_eq!(page.draw(10, Frames::Page), "incomprehe\nnsibilitie\ns");
+}
+
+#[test]
+fn placed_boxes_are_as_wide_as_their_words() {
+    let mut page = Page::new(json!({}));
+    let empty = page.element(0, json!({"position": "relative", "width": "0px"}), json!({}));
+    page.block(empty, json!({"position": "absolute", "left": "20px"}), "Skip to content");
+    assert_eq!(page.draw(30, Frames::Page), "  Skip to\n  content");
+}
+
+#[test]
+fn bars_take_one_line() {
+    let mut page = Page::new(json!({}));
+    let bar = page.element(0, json!({"display": "flex", "alignItems": "center", "minHeight": "60px"}), json!({}));
+    page.block(bar, json!({"paddingRight": "10px"}), "Shop");
+    page.block(bar, json!({"paddingTop": "12px", "paddingRight": "10px"}), "Mail");
+    let tall = page.element(bar, json!({"height": "48px"}), json!({}));
+    page.block(tall, json!({"float": "right", "minHeight": "40px"}), "Sign in");
+    page.block(0, json!({}), "next");
+    assert_eq!(page.draw(40, Frames::Page), "Shop Mail Sign in\nnext");
+}
+
+#[test]
+fn a_frame_encloses_a_bar_wider_than_planned() {
+    let mut page = Page::new(json!({}));
+    page.links = vec![json!({"kind": "text", "value": "", "placeholder": "Search", "size": 8})];
+    let form = page.element(0, json!({"maxWidth": "200px", "marginLeft": "auto", "marginRight": "auto"}), json!({}));
+    let bar = page.element(form, bordered(json!({"display": "flex", "minHeight": "50px"})), json!({}));
+    page.element(bar, json!({"width": "20px"}), json!({"button": true, "link": 0, "label": "Add files"}));
+    page.element(bar, json!({"flexGrow": "1"}), json!({"control": true, "link": 0}));
+    page.element(bar, json!({"width": "20px"}), json!({"button": true, "link": 0, "label": "Search by voice"}));
+    let expected = "┌────────────────────────────────────┐\n│[Add files][Search][Search by voice]│\n└────────────────────────────────────┘";
+    assert_eq!(page.draw(38, Frames::Page), expected);
 }
 
 #[test]

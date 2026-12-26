@@ -297,9 +297,14 @@ pub fn borders(css: &Css, behind: Rgb) -> [bool; 4] {
 
 // Styles -------------------------------------------------------------------
 
+/// An alignment as Taffy knows it.  Some browsers report `flex-end` as `flow-end`.
+fn alignment(css: &str) -> String {
+    css.replace("flow-", "flex-")
+}
+
 fn align_items(css: &str) -> Option<AlignItems> {
     let css = css.trim_start_matches("legacy").trim();
-    if matches!(css, "" | "auto") { None } else { AlignItems::from_str(css).ok() }
+    if matches!(css, "" | "auto") { None } else { AlignItems::from_str(&alignment(css)).ok() }
 }
 
 /// Replace pixels by cells in a grid track list, which Taffy then parses.
@@ -448,8 +453,8 @@ pub fn style(css: &Css, display: Display, main_axis: Axis, ex: &mut Expressions)
         align_self: align_items(css.get("alignSelf")),
         justify_items: align_items(css.get("justifyItems")).unwrap_or_default(),
         justify_self: align_items(css.get("justifySelf")),
-        align_content: AlignContent::from_str(css.get("alignContent")).unwrap_or_default(),
-        justify_content: JustifyContent::from_str(css.get("justifyContent")).unwrap_or_default(),
+        align_content: AlignContent::from_str(&alignment(css.get("alignContent"))).unwrap_or_default(),
+        justify_content: JustifyContent::from_str(&alignment(css.get("justifyContent"))).unwrap_or_default(),
         flex_direction: match css.get("flexDirection") {
             "row-reverse" => FlexDirection::RowReverse,
             "column" => FlexDirection::Column,

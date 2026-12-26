@@ -9,6 +9,12 @@ if (!document.body) return JSON.stringify({styles: [], nodes: [], links: [], anc
 const root = document.documentElement, base = location.href.split('#')[0];
 const nodes = [], links = [], kept = [], indexOf = new Map();
 const clean = s => (s || '').replace(/\s+/g, ' ').trim();
+// The text inside an element, even if hidden, but not that of its scripts and styles.
+const words = e => {
+  const walk = document.createTreeWalker(e, NodeFilter.SHOW_TEXT), found = [];
+  while (walk.nextNode()) if (!walk.currentNode.parentElement.closest('style, script, template, noscript')) found.push(walk.currentNode.data);
+  return clean(found.join(''));
+};
 
 // Form controls ------------------------------------------------------------
 
@@ -32,14 +38,15 @@ function control(e, kind) {
   if (!ids.has(e)) ids.set(e, els.push(e) - 1);
   const f = {id: ids.get(e), kind, disabled: !!e.disabled || e.getAttribute('aria-disabled') === 'true',
              label: clean(e.getAttribute('aria-label') || (e.labels && e.labels[0] && e.labels[0].textContent) ||
-                          e.placeholder || e.title || e.name || (kind === 'button' && e.textContent) || e.type || kind).slice(0, 60)};
+                          e.placeholder || e.title || e.name || (kind === 'button' && words(e)) || e.type || kind).slice(0, 60)};
   if (kind === 'button' && e.localName === 'input')
     f.label = clean(e.value || e.alt || {submit: 'Submit', reset: 'Reset'}[e.type] || f.label);
   if (kind === 'text' || kind === 'area') f.value = e.value.replace(/\r\n/g, '\n');
   if (kind === 'password') f.length = e.value.length;
   if (kind === 'check' || kind === 'radio') f.checked = e.checked;
   if (typing(e)) {
-    f.placeholder = clean(e.placeholder);
+    // A field without a visible label shows its name.
+    f.placeholder = clean(e.placeholder) || (e.labels && e.labels.length ? '' : clean(e.getAttribute('aria-label') || e.title));
     f.size = e.size || e.cols || 20;
     // Typing in the only text field of a form, as in a search box, also submits it.
     f.single = !e.form || [...e.form.elements].filter(x => typing(x) && x.getClientRects().length).length === 1;
@@ -151,7 +158,7 @@ while (todo.length) {
 for (const {index, e, seen, visible} of shows) {
   if (seen || !visible) continue;
   const image = e.querySelector('img[alt], svg title');
-  const text = clean(e.getAttribute('aria-label') || e.title || (image && (image.alt || image.textContent)) || e.textContent)
+  const text = clean(e.getAttribute('aria-label') || e.title || (image && (image.alt || image.textContent)) || words(e))
         .replace(/ *[[(].*[\])]$/, '');       // drop "[Alt+Shift+f]"
   if (text) nodes[index][2].label = text.length > 24 ? text.slice(0, 23) + '\u2026' : text;
 }

@@ -362,5 +362,15 @@
       (message "Servo used %.2f s in 2 s" used)
       (should (< used 0.5)))))
 
+;;; Names
+
+(ert-deftest est-names-of-fields-and-icons ()
+  (est--with-page "names.html"
+    (est--find "[Find a page")
+    ;; A visible label is not repeated.
+    (est--find "Visible") (should-not (save-excursion (search-forward "Hidden name" nil t)))
+    ;; Not the style sheet inside the button.
+    (est--find "[Speak]") (should (equal (gethash "label" (servo--target-at-point)) "Speak"))))
+
 (provide 'servo-tests)
 ;;; servo-tests.el ends here

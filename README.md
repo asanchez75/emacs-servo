@@ -115,9 +115,10 @@ into cells, `boxes.rs` decides what becomes a box (tables included), `text.rs` b
 lines, `paint.rs` draws.
 
 Letters here are wider than pages expect, and nothing can scroll inside a page of text.
-So, unlike a browser, it never cuts or covers words to keep a size: boxes grow, text that
-should stay on one line wraps when there is no room, and boxes fixed to the window go
-before or after the page. Rows that say nothing new are left out.
+So, unlike a browser, it never cuts or covers words to keep a size: boxes grow, a row
+of small things such as a menu takes one line, text that should stay on one line wraps
+when there is no room, and boxes fixed to the window go before or after the page. Rows
+that say nothing new are left out.
 
 - The page is shown as soon as it is stable, then refreshed if scripts change it
   within a few seconds.
