@@ -158,6 +158,18 @@
   (should (string-prefix-p servo-search-prefix (servo--normalize "what is emacs?")))
   (should (string-prefix-p servo-search-prefix (servo--normalize "javascript:alert(1)"))))
 
+(ert-deftest est-evil-never-stays-in-insert-state ()
+  (skip-unless (require 'evil nil t))
+  (unwind-protect
+      (est--with-page "links.html"
+        (evil-local-mode 1)
+        (set-window-buffer nil (current-buffer))
+        (dolist (key '("a" "A" "I" "R"))
+          (execute-kbd-macro key)
+          (should (eq evil-state 'normal))
+          (should (eq (key-binding "o") 'servo))))
+    (evil-mode -1)))
+
 ;;; Forms, over HTTP because browsers do not submit forms to files.
 
 (defun est--serve ()

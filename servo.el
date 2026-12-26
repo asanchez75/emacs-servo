@@ -735,6 +735,15 @@ then honours `font-lock-face'; without Font Lock only `face' works."
                     "q" #'quit-window
                     "K" #'servo-kill))
 
+(declare-function evil-normal-state "ext:evil-states")
+
+(defun servo--leave-insert-state ()
+  "Return to Evil's normal state, where the page's keys are.
+Commands such as `evil-append' enter insert state even in a read-only buffer."
+  (when (memq (bound-and-true-p evil-state) '(insert replace))
+    (evil-normal-state)
+    (message "Pages cannot be edited; press i to type in a field")))
+
 (defun servo--no-line-numbers ()
   "Turn off line numbers, which take width away from the page."
   (when (bound-and-true-p display-line-numbers-mode)
@@ -750,6 +759,7 @@ then honours `font-lock-face'; without Font Lock only `face' works."
   (buffer-disable-undo)
   ;; Runs after `global-display-line-numbers-mode' has turned itself on here.
   (add-hook 'after-change-major-mode-hook #'servo--no-line-numbers 90 t)
+  (add-hook 'post-command-hook #'servo--leave-insert-state nil t)
   (add-hook 'window-size-change-functions #'servo--size-changed nil t)
   (add-hook 'kill-buffer-hook #'servo-kill nil t))
 
