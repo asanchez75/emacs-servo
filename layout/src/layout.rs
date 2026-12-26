@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Adam Sanchez
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Placing the boxes: Taffy does blocks, flex, grid, floats and positioned boxes, and
 //! asks for the size of text and form controls.
 

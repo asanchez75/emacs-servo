@@ -2,6 +2,7 @@
 name = "cellpage"
 version = "0.1.0"
 edition = "2024"
+license = "GPL-3.0-or-later"
 description = "Lays out a web page snapshot on a grid of terminal characters"
 publish = false
 

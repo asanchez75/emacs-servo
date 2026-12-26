@@ -1,4 +1,6 @@
 #!/bin/sh
+# Copyright (C) 2026 Adam Sanchez
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Download the pinned Servo release, verify it, and build the loopback shim.
 # Usage: ./install.sh [already-downloaded servo-x86_64-linux-gnu.tar.gz]
 set -eu

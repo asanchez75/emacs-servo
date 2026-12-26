@@ -1,3 +1,5 @@
+// Copyright (C) 2026 Adam Sanchez
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Throwaway Chrome with the unmodified browser-gt, for local pages only.
 import {spawn} from 'node:child_process'; import {rmSync} from 'node:fs';
 const [,, prof, secs, extension] = process.argv; rmSync(prof, {recursive: true, force: true});

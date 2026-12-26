@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Adam Sanchez
+   SPDX-License-Identifier: GPL-3.0-or-later */
 /* User stylesheet: the page is styled for a device whose only font fills cells of
    10x20px, so that units such as em and ch mean cells (see layout/src/css.rs). */
 *,*::before,*::after{font-family:"Liberation Mono","DejaVu Sans Mono",monospace!important;font-size:16.663px!important;line-height:20px!important;letter-spacing:0!important;word-spacing:0!important;text-indent:0!important}

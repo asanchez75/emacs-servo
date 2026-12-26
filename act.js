@@ -1,3 +1,5 @@
+// Copyright (C) 2026 Adam Sanchez
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Runs inside the page: act on a form control found earlier by extract.js.
 // Arguments: page token, control id, action, value.  Returns 'ok' or a reason.
 const [token, id, action, value] = arguments;

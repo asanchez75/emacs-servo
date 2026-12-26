@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Adam Sanchez
+   SPDX-License-Identifier: GPL-3.0-or-later */
 /* Servo's WebDriver server listens on 0.0.0.0 with no option to change it.
    Preloaded into servoshell only, this turns every wildcard TCP listen
    address into loopback, so other machines cannot control the browser. */

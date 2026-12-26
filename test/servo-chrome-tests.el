@@ -1,5 +1,8 @@
 ;;; servo-chrome-tests.el --- Tests for servo-chrome -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Adam Sanchez
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; Run: emacs -Q --batch -L . -L DIR-OF-WEBSOCKET -l test/servo-chrome-tests.el --eval '(ert-run-tests-batch-and-exit "^sct-")'
 ;; Starts a throwaway headless Chrome with the browser-gt extension, and opens
 ;; only local pages in it.  Needs Node.  A copy of the extension uses a port of its

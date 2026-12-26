@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Adam Sanchez
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Reads requests and writes answers, each one line of JSON.
 //!
 //! Request: {"columns": 80, "frames": "page" | "all" | "none", "snapshot": {…}}

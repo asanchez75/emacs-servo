@@ -1,5 +1,8 @@
 ;;; servo-layout.el --- Run the layout program for servo -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Adam Sanchez
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;;; Commentary:
 
 ;; The program in layout/ turns a snapshot of a page, recorded in the browser by

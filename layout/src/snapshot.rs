@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Adam Sanchez
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The input: a page as recorded by `snapshot.js`.
 
 use serde::Deserialize;

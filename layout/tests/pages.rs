@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Adam Sanchez
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Whole pages, from snapshot to characters.
 
 use cellpage::{Frames, Snapshot, lay_out};

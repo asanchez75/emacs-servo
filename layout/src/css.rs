@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Adam Sanchez
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! From computed CSS values, in pixels, to Taffy styles, in character cells.
 
 use crate::snapshot::Css;

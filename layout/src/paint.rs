@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Adam Sanchez
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Drawing the placed boxes on a sheet of character cells.
 
 use crate::boxes::{Boxes, Kind, Node, draw_control};

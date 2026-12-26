@@ -1,5 +1,8 @@
 ;;; servo-tests.el --- Tests for servo -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Adam Sanchez
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; Run: emacs -Q --batch -L . -l test/servo-tests.el -f ert-run-tests-batch-and-exit
 ;; Uses only the local pages in test/pages; needs install.sh to have been run.
 

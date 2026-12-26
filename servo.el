@@ -1,5 +1,8 @@
 ;;; servo.el --- Text browser with real CSS layout, using Servo -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Adam Sanchez
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; Version: 0.1
 ;; Package-Requires: ((emacs "29.1"))
 ;; Keywords: hypermedia, web

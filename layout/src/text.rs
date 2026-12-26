@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Adam Sanchez
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Inline content: collecting words, and breaking them into lines.
 
 use taffy::ContentSlot;

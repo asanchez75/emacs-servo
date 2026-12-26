@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Adam Sanchez
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! From the elements of a page to the boxes that are laid out.
 
 use crate::css::{self, Axis, Expressions, Rgb};

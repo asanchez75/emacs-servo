@@ -1,3 +1,5 @@
+// Copyright (C) 2026 Adam Sanchez
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Runs inside the page: records its visible content and computed styles for the
 // layout program (layout/src/snapshot.rs describes the format).  Changes nothing,
 // except that an attribute on <html> is set for a moment; see step 2.

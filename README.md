@@ -133,3 +133,8 @@ web features, so some sites will not work: use `E` or `&` for those.
     emacs -Q --batch -L . -l test/servo-tests.el -f ert-run-tests-batch-and-exit
     emacs -Q --batch -L . -L test -L DIR-OF-WEBSOCKET -l test/servo-chrome-tests.el \
       --eval '(ert-run-tests-batch-and-exit "^sct-")'      # needs Node and Chrome
+
+## Licence
+
+[GPL-3.0-or-later](LICENSE). Servo (MPL-2.0) is downloaded separately and is not part of
+this repository.

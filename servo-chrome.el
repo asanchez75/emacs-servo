@@ -1,5 +1,8 @@
 ;;; servo-chrome.el --- Show pages of your own Chrome in servo.el -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Adam Sanchez
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; Package-Requires: ((emacs "29.1") (websocket "1.13"))
 
 ;;; Commentary:

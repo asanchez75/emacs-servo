@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Adam Sanchez
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Lays out a web page on a grid of terminal characters.
 //!
 //! A browser runs the page and works out its styles; `snapshot.js` records both.  This
