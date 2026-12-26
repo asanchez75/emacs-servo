@@ -362,6 +362,75 @@
       (message "Servo used %.2f s in 2 s" used)
       (should (< used 0.5)))))
 
+;;; Labels
+
+(defun est--labels ()
+  "Return the labels shown, in page order, as (LABEL . TEXT-UNDER-IT)."
+  (mapcar (lambda (o) (cons (substring-no-properties (overlay-get o 'display))
+                            (buffer-substring-no-properties (overlay-start o) (overlay-end o))))
+          (sort (seq-filter (lambda (o) (stringp (overlay-get o 'display)))
+                            (overlays-in (point-min) (point-max)))
+                (lambda (a b) (< (overlay-start a) (overlay-start b))))))
+
+(defmacro est--typing (keys &rest body)
+  "Evaluate BODY while KEYS are typed.  A function among them is called first."
+  (declare (indent 1))
+  `(let ((keys ,keys))
+     (cl-letf (((symbol-function 'read-key)
+                (lambda (&rest _)
+                  (while (functionp (car keys)) (funcall (pop keys)))
+                  (or (pop keys) (error "Too few keys")))))
+       ,@body)))
+
+(ert-deftest est-labels-follow-links ()
+  (skip-unless (require 'avy nil t))
+  (est--with-page "links.html"
+    (let (labels occupied)
+      (goto-char (point-min))
+      (est--typing (list (lambda () (setq labels (est--labels) occupied (servo--occupied-p))) ?a)
+        (servo-hint-move))
+      (should (equal labels '(("s" . "t") ("a" . "j") ("d" . "s"))))
+      (should occupied) (should-not (servo--occupied-p))
+      (should (looking-at "jump down"))
+      (should-not (est--labels)))
+    ;; Quitting leaves everything as it was; other keys do nothing.
+    (est--typing (list ?z ?\e) (servo-hint-follow))
+    (should (looking-at "jump down"))
+    (should-not (est--labels))
+    (est--typing (list ?a) (servo-hint-follow))
+    (should (looking-at "Far section"))
+    (goto-char (point-min)) (set-window-start nil (point-min))
+    (est--typing (list ?s) (servo-hint-follow))
+    (est--wait) (est--find "FROM-JS")))
+
+(ert-deftest est-labels-with-several-letters ()
+  (skip-unless (require 'avy nil t))
+  (est--with-page "links.html"
+    (let ((servo-hint-keys "sa") labels)
+      (goto-char (point-min))
+      ;; DEL takes back the first letter.
+      (est--typing (list (lambda () (setq labels (mapcar #'car (est--labels)))) ?a ?\d ?a ?a)
+        (servo-hint-move))
+      (should (= 3 (length labels)))
+      (dolist (a labels)
+        (dolist (b labels) (should (or (eq a b) (not (string-prefix-p a b))))))
+      (should (looking-at "script"))
+      ;; The page is replaced while a label is being typed.
+      (should-error (est--typing (list (lambda () (let ((inhibit-read-only t)) (goto-char (point-min)) (insert "x"))) ?a ?a)
+                      (servo-hint-follow))
+                    :type 'user-error))))
+
+(ert-deftest est-labels-only-what-is-in-view-and-usable ()
+  (skip-unless (require 'avy nil t))
+  (est--with-form
+   (let ((all (servo--visible-links)))
+     (dolist (pos all)
+       (should-not (equal "frozen" (gethash "value" (let ((l (aref servo--links (get-text-property pos 'servo-link))))
+                                                      (if (stringp l) (make-hash-table) l))))))
+     (goto-char (car (last all))) (forward-line 0)
+     (set-window-start nil (point))
+     (should (< (length (servo--visible-links)) (length all))))))
+
 ;;; Names
 
 (ert-deftest est-names-of-fields-and-icons ()

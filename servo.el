@@ -64,6 +64,10 @@ Then Emacs and the Chrome tab stay on the same page, whatever site it leads
 to, until you press \\<servo-mode-map>\\[servo-use-chrome] again.  If nil, only `servo-chrome-sites' use Chrome."
   :type 'boolean)
 
+(defcustom servo-hint-keys "sadfjklewcmpgh"
+  "Letters used to label links by \\<servo-mode-map>\\[servo-hint-follow], best first."
+  :type 'string)
+
 (defcustom servo-frames 'page
   "Which boxes of a page are drawn with lines around them."
   :type '(choice (const :tag "Those the page gives a border" page)
@@ -430,10 +434,13 @@ PREVIOUS is the last observed state."
                     (lambda () (servo--watch new (cdr delays)))))))
         #'ignore)))))
 
+(defvar servo--hinting nil "Non-nil while links are labelled.")
+
 (defun servo--occupied-p ()
   "Non-nil if redrawing the page now would disturb the user.
-That is while something is selected, searched or typed."
-  (or (active-minibuffer-window)
+That is while something is selected, searched, typed or chosen by its label."
+  (or servo--hinting
+      (active-minibuffer-window)
       (with-current-buffer (servo--buffer)
         (or (region-active-p) isearch-mode))
       ;; A large text field being filled in.
@@ -815,6 +822,71 @@ If it is shown through Chrome already, go back to Servo."
   (interactive nil servo-mode)
   (servo--move-link -1))
 
+;; The package avy labels the links and reads the choice.
+(declare-function avy-process "ext:avy")
+(defvar avy-action)
+(defvar avy-all-windows)
+(defvar avy-background)
+(defvar avy-command)
+(defvar avy-dispatch-alist)
+(defvar avy-handler-function)
+(defvar avy-keys)
+(defvar avy-single-candidate-jump)
+(defvar avy-style)
+
+(defun servo--visible-links ()
+  "Return where each link or field that the window shows begins in it."
+  (let ((end (window-end nil t)) (left (window-hscroll)) (seen nil) (found nil))
+    (save-excursion
+      (goto-char (window-start))
+      (while (< (point) end)
+        (let ((link (get-text-property (point) 'servo-link)))
+          (when (and link (not (memq link seen))
+                     (< -1 (- (current-column) left) (window-body-width)))
+            (push link seen)
+            (let ((target (aref servo--links link)))
+              (unless (and (hash-table-p target) (gethash "disabled" target))
+                (push (point) found)))))
+        (goto-char (next-single-property-change (point) 'servo-link nil end))))
+    (nreverse found)))
+
+(defun servo--hint-other-key (char)
+  "Handle CHAR, which is no label: DEL starts again, and what quits, quits."
+  (cond ((memq char '(?\d ?\b backspace)) (throw 'done 'restart))
+        ((memq char '(?\e ?\C-g escape)) (throw 'done 'abort))
+        (t (message "No such label; DEL starts again, ESC quits"))))
+
+(defun servo--hint ()
+  "Label the visible links, let the user choose one, and go there.
+Return nil if the user quits."
+  (unless (require 'avy nil t)
+    (user-error "Labels need the package avy: M-x package-install RET avy"))
+  (let* ((links (or (servo--visible-links) (user-error "No links in this window")))
+         (tick (buffer-chars-modified-tick))
+         (servo--hinting t)
+         (avy-action #'ignore) (avy-all-windows nil) (avy-background nil) (avy-command nil)
+         (avy-dispatch-alist nil) (avy-handler-function #'servo--hint-other-key)
+         (avy-keys (append servo-hint-keys nil))
+         (avy-single-candidate-jump nil) (avy-style 'at-full)
+         (chosen (avy-process links)))
+    (when (integerp chosen)
+      ;; A page that was still loading may have arrived.
+      (unless (= tick (buffer-chars-modified-tick))
+        (user-error "The page changed meanwhile; choose again"))
+      (goto-char chosen))))
+
+(defun servo-hint-follow ()
+  "Label the visible links, and follow the one whose label is typed.
+Buttons are pressed and fields filled in, as by `servo-follow'."
+  (interactive nil servo-mode)
+  (when (servo--hint) (servo-follow)))
+
+(defun servo-hint-move ()
+  "Label the visible links, and move to the one whose label is typed."
+  (interactive nil servo-mode)
+  (when (servo--hint)
+    (message "%s" (servo--describe (servo--target-at-point)))))
+
 (defun servo-open-externally ()
   "Open the link at point, or this page, in the desktop's default browser."
   (interactive nil servo-mode)
@@ -877,6 +949,8 @@ If it is shown through Chrome already, go back to Servo."
   "RET" #'servo-follow
   "TAB" #'servo-next-link
   "<backtab>" #'servo-previous-link
+  "f" #'servo-hint-follow
+  "F" #'servo-hint-move
   "i" #'servo-edit-field
   "s" #'servo-submit
   "G" #'servo
@@ -900,6 +974,8 @@ If it is shown through Chrome already, go back to Servo."
                     (kbd "RET") #'servo-follow
                     (kbd "TAB") #'servo-next-link
                     (kbd "<backtab>") #'servo-previous-link
+                    "f" #'servo-hint-follow
+                    "F" #'servo-hint-move
                     "i" #'servo-edit-field
     "s" #'servo-submit
     "H" #'servo-back
@@ -1062,6 +1138,7 @@ If THEN is non-nil, call it on success instead of refreshing."
 (defconst servo--help-topics
   '(("Links" (servo-next-link servo-previous-link) "next / previous link")
     (nil (servo-follow) "follow link, press button, fill in field")
+    (nil (servo-hint-follow servo-hint-move) "label links: type one to follow / go to it")
     (nil (servo-copy-url) "copy address of link or page")
     ("Forms" (servo-edit-field) "type in this field, or the next one")
     (nil (servo-submit) "submit form")

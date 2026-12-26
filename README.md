@@ -37,6 +37,7 @@ Run `M-x servo` and type an address or a search.
 |---|---|
 | `RET` / mouse-2 | Follow link, press button, fill in or tick field |
 | `TAB` / `S-TAB` | Next / previous link or field |
+| `f` / `F` | Label the links in view; type a label to follow it / move to it |
 | `i` | Type in the field at point, or the next one |
 | `s` | Submit the form |
 | `l` / `r` | Back / forward |
@@ -50,10 +51,13 @@ Run `M-x servo` and type an address or a search.
 | `q` / `K` | Hide the buffer / stop Servo |
 
 With Evil, normal state keeps its movement keys and uses these instead:
-`RET`, `TAB`, `S-TAB`, `i`, `s`, `H` / `L` back / forward, `o` open, `gr` reload,
+`RET`, `TAB`, `S-TAB`, `f`, `F`, `i`, `s`, `H` / `L` back / forward, `o` open, `gr` reload,
 `yu` copy address, and `E`, `C`, `D`, `&`, `q`, `K` as above.
 
 `C-h m` on a page lists the keys that apply to your setup.
+
+`f` and `F` work as in Vimium and need the [avy](https://github.com/abo-abo/avy) package.
+`DEL` starts a label again, `ESC` or `C-g` quits. `servo-hint-keys` sets the letters.
 
 ## Forms
 
