@@ -40,7 +40,7 @@ jobs:
           name: package
       - run: sha256sum -c ./*.sha256
       - run: mkdir package && tar xzf ./*.tar.gz -C package --strip-components=1
-      - run: emacs -Q --batch -L package -l source/test/servo-tests.el -f ert-run-tests-batch-and-exit
+      - run: emacs -Q --batch -L package -L source/test -l source/test/servo-agent-tests.el -f ert-run-tests-batch-and-exit
   draft:
     if: github.ref_type == 'tag'
     needs: test
