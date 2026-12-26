@@ -24,8 +24,10 @@ Run `M-x servo` and type an address or a search.
 
 | Key | Action |
 |---|---|
-| `RET` / mouse-2 | Follow link |
-| `TAB` / `S-TAB` | Next / previous link |
+| `RET` / mouse-2 | Follow link, press button, fill in or tick field |
+| `TAB` / `S-TAB` | Next / previous link or field |
+| `i` | Type in the field at point, or the next one |
+| `s` | Submit the form |
 | `l` / `r` | Back / forward |
 | `G` | Open another address or search |
 | `g` | Reload |
@@ -35,13 +37,23 @@ Run `M-x servo` and type an address or a search.
 | `q` / `K` | Hide the buffer / stop Servo |
 
 With Evil, normal state keeps its movement keys and uses these instead:
-`RET`, `TAB`, `S-TAB`, `H` / `L` back / forward, `o` open, `gr` reload,
+`RET`, `TAB`, `S-TAB`, `i`, `s`, `H` / `L` back / forward, `o` open, `gr` reload,
 `yu` copy address, and `E`, `&`, `q`, `K` as above.
+
+`C-h m` on a page lists the keys that apply to your setup.
+
+## Forms
+
+Fields appear as `[text]`, `[ ]`, `( )` and `[choice ▾]`, buttons as `[Send]`. You type
+in the minibuffer, or in a separate buffer for large text areas. If a form has a single
+text field, as search boxes do, it is submitted at once; otherwise press its button or `s`.
+What you type is not kept in the minibuffer history, and passwords are never shown.
 
 ## How it works
 
 - `servo.el` starts Servo and drives it over WebDriver (plain HTTP + JSON).
 - `cell.css` forces every character into a 10x20 px cell.
+- `act.js` fills in and submits forms from inside the page.
 - `extract.js` measures each word, then restores the page's own text nodes.
 - The page is shown as soon as it is stable, then refreshed if scripts change it
   within a few seconds.
@@ -58,7 +70,8 @@ With Evil, normal state keeps its movement keys and uses these instead:
 
 ## Limits
 
-No forms, images, video or shadow DOM content. One page at a time. Servo lacks some
+No file uploads, images, video or shadow DOM content. Some sites, Google search among
+them, may ask for a robot check that needs a normal browser. One page at a time. Servo lacks some
 web features, so some sites will not work: use `E` or `&` for those.
 
 ## Tests

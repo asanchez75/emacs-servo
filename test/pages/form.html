@@ -1,0 +1,17 @@
+<!DOCTYPE html><meta charset=utf-8><title>Form page</title><body>
+<h1>Form</h1><p id=got></p>
+<form id=f><p><label>Name <input name=name placeholder="Your name" size=20></label></p>
+<p><label>Code <input name=code type=password value=hunter2></label></p>
+<p><input type=checkbox name=news value=yes> <span>Newsletter</span></p>
+<p><input type=radio name=size value=s checked> <span>Small</span> <input type=radio name=size value=l> <span>Large</span></p>
+<p><select name=color><option value=r>Red<option value=g>Green</select></p>
+<p><textarea name=note rows=3 cols=30>line one
+line two</textarea></p>
+<p><input type=hidden name=h value=SECRET-HIDDEN><input disabled value=frozen size=10>
+<button name=go value=1>Send it</button> <button type=button id=icon aria-label="Icon only"><svg></svg></button></p></form>
+<form id=s><input name=q type=search aria-label="Search box" size=20></form>
+<p><a href="grid.html" title="Icon link"><span style="display:inline-block;width:20px;height:20px"></span></a></p>
+<p><input id=live placeholder="live field" size=20> <span id=echo></span></p>
+<script>const p=new URLSearchParams(location.search);if([...p].length)got.textContent='GOT '+[...p].map(x=>x.join('=')).join(' ');
+live.addEventListener('input',()=>echo.textContent='ECHO-'+live.value);live.addEventListener('keydown',e=>{if(e.key==='Enter')echo.textContent='ENTER-'+live.value});
+icon.onclick=()=>echo.textContent='ICON-CLICKED'</script></body>

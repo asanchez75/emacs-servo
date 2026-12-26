@@ -158,5 +158,124 @@
   (should (string-prefix-p servo-search-prefix (servo--normalize "what is emacs?")))
   (should (string-prefix-p servo-search-prefix (servo--normalize "javascript:alert(1)"))))
 
+;;; Forms, over HTTP because browsers do not submit forms to files.
+
+(defun est--serve ()
+  "Serve test/pages on a free loopback port."
+  (make-network-process
+   :name "est-http" :server t :host "127.0.0.1" :service t :family 'ipv4 :noquery t :coding 'binary
+   :filter (lambda (p request)
+             (when (string-match "\\`GET /\\([a-z]+\\.html\\)?" request)
+               (let ((file (match-string 1 request)))
+                 (process-send-string
+                  p (if (not file) "HTTP/1.1 404 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                      (let ((body (with-temp-buffer
+                                    (set-buffer-multibyte nil)
+                                    (insert-file-contents-literally (concat est--pages file))
+                                    (buffer-string))))
+                        (format "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
+                                (length body) body))))
+                 (process-send-eof p))))))
+
+(defmacro est--with-form (&rest body)
+  `(cl-letf* ((server (est--serve))
+              ((symbol-function 'servo--wanted-columns) (lambda () 78)))
+     (unwind-protect
+         (progn (servo (format "http://127.0.0.1:%d/form.html" (process-contact server :service)))
+                (est--wait)
+                (with-current-buffer "*servo*" ,@body))
+       (when (get-buffer "*servo*") (kill-buffer "*servo*"))
+       (delete-process server))))
+
+(defun est--await (text)
+  "Wait for TEXT to appear on the page."
+  (let ((deadline (+ (float-time) 6)))
+    (while (and (not (save-excursion (goto-char (point-min)) (search-forward text nil t)))
+                (< (float-time) deadline))
+      (accept-process-output nil 0.05)))
+  (est--find text) (est--wait))
+
+(ert-deftest est-form-controls-are-visible ()
+  (est--with-form
+   (dolist (text '("[Your name " "[•••••••" "[ ] Newsletter" "(•) Small" "( ) Large" "[Red" "▾]"
+                   "[line one↵line two" "[frozen" "[Send it]" "[Icon only]" "[Icon link]" "[live field"))
+     (est--find text))
+   (goto-char (point-min))
+   (should-not (search-forward "SECRET" nil t))
+   (should-not (string-match-p "hunter2" (format "%S" (append servo--links nil))))
+   (est--find "[frozen")
+   (should-error (servo-follow) :type 'user-error)))
+
+(ert-deftest est-form-fill-in-and-submit ()
+  (est--with-form
+   (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "Zoé 日本"))
+             ((symbol-function 'read-passwd) (lambda (&rest _) "s3cret"))
+             ((symbol-function 'completing-read) (lambda (&rest _) "Green")))
+     (est--find "[Your name") (servo-follow) (est--wait) (est--find "[Zoé 日本")
+     (est--find "[••") (servo-follow) (est--wait) (est--find "[•••••• ")
+     (est--find "[ ] News") (servo-follow) (est--wait) (est--find "[x] News")
+     (est--find "( ) Large") (servo-follow) (est--wait) (est--find "(•) Large") (est--find "( ) Small")
+     (est--find "[Red") (servo-follow) (est--wait) (est--find "[Green")
+     (est--find "Send it") (servo-follow))
+   (est--await "GOT name=Zoé 日本")
+   (let ((text (replace-regexp-in-string "[ \n]+" " " (buffer-string))))
+     (dolist (part '("code=s3cret" "news=yes" "size=l" "color=g" "go=1"))
+       (should (string-search part text))))
+   ;; The form page went into the history.
+   (should (= 1 (length servo--back)))
+   (servo-back) (est--wait)
+   (should (string-suffix-p "form.html" servo-url))))
+
+(ert-deftest est-form-search-box-submits-at-once ()
+  (est--with-form
+   (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "emacs")))
+     (goto-char (aref servo--link-positions
+                      (seq-position servo--links "Search box"
+                                    (lambda (l s) (and (hash-table-p l) (equal s (gethash "label" l)))))))
+     (servo-edit-field))
+   (est--await "GOT q=emacs")))
+
+(ert-deftest est-form-scripted-controls ()
+  (est--with-form
+   (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "abc")))
+     (est--find "[live field") (servo-follow) (est--await "ENTER-abc"))
+   (est--find "[Icon only]") (servo-follow) (est--await "ICON-CLICKED")
+   (should-not servo--back)))
+
+(defun est--help-line (description)
+  "Return the C-h m line ending in DESCRIPTION, with single spaces."
+  (save-window-excursion
+    (with-temp-buffer
+      (servo-mode)
+      (describe-mode)))
+  (with-current-buffer "*Help*"
+    (goto-char (point-min))
+    (should (re-search-forward (concat "^.* " (regexp-quote description) "$")))
+    (string-join (split-string (match-string-no-properties 0)) " ")))
+
+(ert-deftest est-help-shows-plain-keys ()
+  (skip-unless (not (bound-and-true-p evil-mode)))
+  (should (equal (est--help-line "next / previous link") "Links TAB / S-TAB next / previous link"))
+  (should (equal (est--help-line "back / forward") "l / r back / forward"))
+  (should (equal (est--help-line "open an address or search") "Pages G open an address or search")))
+
+;; Run with Evil on the load path to include this one.
+(ert-deftest est-help-shows-evil-keys ()
+  (skip-unless (require 'evil nil t))
+  (unwind-protect
+      (progn
+        (evil-mode 1)
+        (should (equal (est--help-line "next / previous link")
+                       "Links TAB / S-TAB next / previous link"))
+        (should (equal (est--help-line "back / forward") "H / L back / forward"))
+        (should (equal (est--help-line "reload") "gr reload"))
+        (should (equal (est--help-line "copy address of link or page")
+                       "yu copy address of link or page"))
+        ;; A changed key shows up at once.
+        (evil-define-key* 'normal servo-mode-map "gR" #'servo-reload "gr" nil)
+        (should (equal (est--help-line "reload") "gR reload")))
+    (evil-define-key* 'normal servo-mode-map "gr" #'servo-reload "gR" nil)
+    (evil-mode -1)))
+
 (provide 'servo-tests)
 ;;; servo-tests.el ends here

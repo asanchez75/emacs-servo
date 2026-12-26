@@ -55,6 +55,14 @@
 (defface servo-heading '((t :inherit bold))
   "Face for page headings.  Not underlined, so as not to look like a link.")
 
+(defface servo-field
+  '((((class color) (min-colors 88) (background light)) :background "gray88")
+    (((class color) (min-colors 88) (background dark)) :background "gray28"))
+  "Face for form fields.")
+
+(defface servo-button '((t :inherit (bold servo-field)))
+  "Face for buttons.")
+
 ;;; Servo process and WebDriver
 
 (defconst servo--cell-width 10)
@@ -192,9 +200,9 @@ On failure call ON-ERROR with a message, or show the message."
   (servo--request "POST" (format "/session/%s%s" servo--session path)
                   body callback on-error))
 
-(defun servo--script (script callback)
-  "Run SCRIPT in the page and call CALLBACK with its value."
-  (servo--command "/execute/sync" `(:script ,script :args []) callback))
+(defun servo--script (script callback &rest args)
+  "Run SCRIPT in the page with ARGS and call CALLBACK with its value."
+  (servo--command "/execute/sync" `(:script ,script :args ,(vconcat args)) callback))
 
 (defun servo--later (seconds function)
   "Call FUNCTION after SECONDS unless a newer operation has started."
@@ -239,7 +247,12 @@ Give up at DEADLINE.  Refuse to go on if the port is not loopback-only."
 (defvar-local servo-url nil "Address of the page shown.")
 (defvar-local servo--title "")
 (defvar-local servo--columns nil "Width used for the current layout.")
-(defvar-local servo--links nil "Vector of link addresses.")
+(defvar-local servo--links nil
+  "Vector of what can be activated: an address, or a hash table for a control.")
+(defvar-local servo--token nil "Identifies the document that was laid out.")
+(defvar-local servo--origin nil
+  "Entry (URL . ITEM) for the page a form or button was used on, or nil.
+If the address changes afterwards, this goes into the history.")
 (defvar-local servo--link-positions nil "Vector: link index -> first position.")
 (defvar-local servo--item-positions nil "Vector: item index -> position.")
 (defvar-local servo--anchors nil "Hash table: in-page address -> item index.")
@@ -274,7 +287,7 @@ Give up at DEADLINE.  Refuse to go on if the port is not loopback-only."
 ;;; Loading
 
 (defconst servo--state-script
-  "return document.readyState + ' ' + document.getElementsByTagName('*').length + ' ' + (document.body ? document.body.textContent.length : 0)"
+  "return document.readyState + ' ' + performance.timeOrigin + location.href + ' ' + document.getElementsByTagName('*').length + ' ' + (document.body ? document.body.textContent.length : 0)"
   "Script giving a cheap summary that changes when the page content does.")
 
 (defvar servo-watch-delays '(0.6 1 2)
@@ -283,6 +296,7 @@ Give up at DEADLINE.  Refuse to go on if the port is not loopback-only."
 (defun servo--load (url &optional item)
   "Load URL, then move point to ITEM, or to the address fragment."
   (cl-incf servo--generation)
+  (with-current-buffer (servo--buffer) (setq servo--origin nil))
   (servo--set-busy (format "Loading %s" url))
   (servo--with-session
    (lambda ()
@@ -358,6 +372,10 @@ PREVIOUS is the last observed state."
           (cons (servo--item-at-point)
                 (if (< point start) 3 (count-lines start (line-beginning-position)))))))))
 
+(defun servo--base-url (url)
+  "Return URL without its fragment."
+  (car (split-string url "#")))
+
 (defun servo--extract (item &optional then)
   "Fetch the laid out text and show it, with point at ITEM.
 ITEM is an index, a value of `servo--place', or nil for the place the
@@ -365,8 +383,13 @@ address asks for.  Finally call THEN."
   (servo--script
    servo--extract-script
    (lambda (json)
-     (let ((page (json-parse-string json :null-object nil)))
+     (let ((page (json-parse-string json :null-object nil :false-object nil)))
        (with-current-buffer (servo--buffer)
+         (when (and servo--origin
+                    (not (equal (servo--base-url (gethash "url" page))
+                                (servo--base-url (car servo--origin)))))
+           (push servo--origin servo--back)
+           (setq servo--forward nil servo--origin nil item nil))
          (servo--render page)
          (let* ((target (gethash "target" page))
                 (item (or item (and (>= target 0) target) 'top)))
@@ -403,7 +426,16 @@ Leave LINES lines (default 3) visible above it."
 (defun servo--link-properties (index)
   "Return the text properties for link INDEX."
   `(servo-link ,index mouse-face highlight keymap ,servo-link-map
-               help-echo ,(aref servo--links index)))
+               help-echo ,(servo--describe (aref servo--links index))))
+
+(defun servo--describe (target)
+  "Return a one-line description of TARGET, an address or a form control."
+  (if (stringp target) target
+    (format "%s: %s"
+            (pcase (gethash "kind" target)
+              ("button" "Button") ((or "check" "radio") "Tick") ("select" "Choose")
+              ("file" "File upload") (_ "Type in"))
+            (servo--clean (gethash "label" target)))))
 
 (defun servo--face-properties (face)
   "Return text properties that show FACE.
@@ -421,6 +453,7 @@ then honours `font-lock-face'; without Font Lock only `face' works."
           servo--anchors (gethash "anchors" page)
           servo--title (replace-regexp-in-string "[[:cntrl:]]+" " " (gethash "title" page))
           servo-url (gethash "url" page)
+          servo--token (gethash "token" page)
           servo--item-positions (make-vector (length items) nil)
           servo--link-positions (make-vector (length servo--links) nil))
     (setq order (sort order (lambda (a b)
@@ -434,7 +467,10 @@ then honours `font-lock-face'; without Font Lock only `face' works."
       (pcase-let* ((`[,r ,c ,text ,link ,flags] (aref items i))
                    (text (replace-regexp-in-string "[[:cntrl:]]" "" text))
                    (heading (/= 0 (logand flags 2)))
-                   (face (delq nil (list (and (>= link 0) 'servo-link)
+                   (face (delq nil (list (and (/= 0 (logand flags 16)) 'shadow)
+                                         (cond ((/= 0 (logand flags 8)) 'servo-field)
+                                               ((/= 0 (logand flags 32)) 'servo-button)
+                                               ((>= link 0) 'servo-link))
                                          (cond (heading 'servo-heading)
                                                ((/= 0 (logand flags 1)) 'bold))))))
         (unless (eql r row)
@@ -506,16 +542,26 @@ then honours `font-lock-face'; without Font Lock only `face' works."
     (setq servo--forward nil))
   (servo--load url))
 
-(defun servo--link-at-point ()
-  "Return the address of the link at point, or nil."
+(defun servo--target-at-point ()
+  "Return the address or form control at point, or nil."
   (when-let ((i (get-text-property (point) 'servo-link)))
     (aref servo--links i)))
 
+(defun servo--link-at-point ()
+  "Return the address of the link at point, or nil."
+  (let ((target (servo--target-at-point)))
+    (and (stringp target) target)))
+
 (defun servo-follow ()
-  "Follow the link at point."
+  "Follow the link, press the button or fill in the field at point."
   (interactive nil servo-mode)
-  (let* ((url (or (servo--link-at-point) (user-error "No link here")))
-         (item (gethash url servo--anchors)))
+  (let ((target (or (servo--target-at-point) (user-error "No link or field here"))))
+    (if (stringp target) (servo--follow-url target)
+      (servo--use-control target))))
+
+(defun servo--follow-url (url)
+  "Follow a link to URL."
+  (let* ((item (gethash url servo--anchors)))
     (cond ((and item (>= item 0))
            (push (cons servo-url (servo--item-at-point)) servo--back)
            (setq servo--forward nil servo-url url)
@@ -530,7 +576,7 @@ then honours `font-lock-face'; without Font Lock only `face' works."
 
 (defun servo-follow-mouse (event)
   "Follow the link clicked in EVENT."
-  (interactive "e" servo-mode)
+  (interactive "e")
   (mouse-set-point event)
   (servo-follow))
 
@@ -556,8 +602,8 @@ then honours `font-lock-face'; without Font Lock only `face' works."
 
 (defun servo--go (entry)
   "Show the history ENTRY, a cons (URL . ITEM)."
-  (if (equal (car (split-string (car entry) "#"))
-             (car (split-string servo-url "#")))
+  (if (equal (servo--base-url (car entry))
+             (servo--base-url servo-url))
       (progn (setq servo-url (car entry))
              (servo--goto-item (cdr entry)))
     (servo--load (car entry) (cdr entry))))
@@ -582,7 +628,7 @@ then honours `font-lock-face'; without Font Lock only `face' works."
       (setq i (+ i step)))
     (if (and i (< -1 i n))
         (progn (goto-char (aref positions i))
-               (message "%s" (aref servo--links i)))
+               (message "%s" (servo--describe (aref servo--links i))))
       (user-error "No more links"))))
 
 (defun servo-next-link ()
@@ -656,6 +702,8 @@ then honours `font-lock-face'; without Font Lock only `face' works."
   "RET" #'servo-follow
   "TAB" #'servo-next-link
   "<backtab>" #'servo-previous-link
+  "i" #'servo-edit-field
+  "s" #'servo-submit
   "G" #'servo
   "g" #'servo-reload
   "l" #'servo-back
@@ -675,7 +723,9 @@ then honours `font-lock-face'; without Font Lock only `face' works."
                     (kbd "RET") #'servo-follow
                     (kbd "TAB") #'servo-next-link
                     (kbd "<backtab>") #'servo-previous-link
-                    "H" #'servo-back
+                    "i" #'servo-edit-field
+    "s" #'servo-submit
+    "H" #'servo-back
                     "L" #'servo-forward
                     "o" #'servo
                     "gr" #'servo-reload
@@ -702,6 +752,168 @@ then honours `font-lock-face'; without Font Lock only `face' works."
   (add-hook 'after-change-major-mode-hook #'servo--no-line-numbers 90 t)
   (add-hook 'window-size-change-functions #'servo--size-changed nil t)
   (add-hook 'kill-buffer-hook #'servo-kill nil t))
+
+;;; Forms
+
+(defvar servo--act-script
+  (with-temp-buffer
+    (insert-file-contents (expand-file-name "act.js" servo--dir))
+    (buffer-string)))
+
+(defvar servo-action-watch-delays '(0.4 0.6 1 1.5 2 3)
+  "Like `servo-watch-delays', after using a form control.")
+
+(defun servo--act (control action &optional value then)
+  "Do ACTION with VALUE on CONTROL, then refresh the page.
+If THEN is non-nil, call it on success instead of refreshing."
+  (with-current-buffer (servo--buffer)
+    (let ((place (servo--place)))
+      (cl-incf servo--generation)
+      (servo--set-busy "Working")
+      (setq servo--origin (cons servo-url (servo--item-at-point)))
+      (servo--script
+       servo--act-script
+       (lambda (result)
+         (cond
+          ((not (equal result "ok"))
+           (servo--set-busy nil)
+           (message "Servo: %s" (servo--clean (or result "no answer"))))
+          (then (funcall then))
+          (t (servo--settle
+              (+ (float-time) servo-max-wait) nil
+              (lambda (state)
+                (servo--extract
+                 place (lambda () (servo--watch state servo-action-watch-delays))))))))
+       servo--token (gethash "id" control) action value))))
+
+(defun servo--set-field (control value)
+  "Type VALUE into CONTROL; submit if it is the only text field of its form."
+  (servo--act control "set" value
+              (and (gethash "single" control)
+                   (not (equal (gethash "kind" control) "area"))
+                   (not (string-empty-p value))
+                   (lambda () (servo--act control "enter")))))
+
+(defun servo--read-options (control)
+  "Ask for options of the menu CONTROL and return their indexes as a vector."
+  (let* ((options (append (gethash "options" control) nil))
+         (selected (append (gethash "selected" control) nil))
+         (prompt (format "%s: " (servo--clean (gethash "label" control))))
+         (n -1)
+         ;; Numbers tell apart options with the same text.
+         (table (mapcar (lambda (o)
+                          (cl-incf n)
+                          (cons (if (or (string-empty-p o) (> (cl-count o options :test #'equal) 1))
+                                    (format "%s <%d>" o (1+ n)) o)
+                                n))
+                        options))
+         (collection (lambda (string predicate action)
+                       (if (eq action 'metadata) '(metadata (display-sort-function . identity))
+                         (complete-with-action action table string predicate)))))
+    (if (gethash "multiple" control)
+        (vconcat (mapcar (lambda (c) (cdr (assoc c table)))
+                         (completing-read-multiple prompt table nil t)))
+      (let ((choice (completing-read prompt collection nil t nil t
+                                     (car (nth (or (car selected) 0) table)))))
+        (vector (or (cdr (assoc choice table)) (user-error "Nothing chosen")))))))
+
+(defun servo--use-control (control)
+  "Fill in, tick or press CONTROL."
+  (when (gethash "disabled" control) (user-error "This control is disabled"))
+  (let ((prompt (format "%s: " (servo--clean (gethash "label" control)))))
+    (pcase (gethash "kind" control)
+      ;; History t: what is typed in forms is never recorded.
+      ("text" (servo--set-field control (read-string prompt (gethash "value" control) t)))
+      ("password" (servo--set-field control (read-passwd prompt)))
+      ("area" (string-edit prompt (gethash "value" control)
+                           (lambda (text) (servo--set-field control text))
+                           :abort-callback #'ignore))
+      ("select" (servo--act control "select" (servo--read-options control)))
+      ("file" (user-error "File uploads are not supported; press & to use your browser"))
+      (_ (servo--act control "click")))))
+
+(defun servo--typing-p (target)
+  "Non-nil if TARGET is a control that takes text."
+  (and (hash-table-p target)
+       (member (gethash "kind" target) '("text" "password" "area"))
+       (not (gethash "disabled" target))))
+
+(defun servo-edit-field ()
+  "Type in the field at point, or else in the next one on the page."
+  (interactive nil servo-mode)
+  (unless (servo--typing-p (servo--target-at-point))
+    (let (fields)
+      (dotimes (i (length servo--links))
+        (let ((pos (aref servo--link-positions i)))
+          (when (and pos (servo--typing-p (aref servo--links i))) (push pos fields))))
+      (setq fields (sort fields #'<))
+      (goto-char (or (seq-find (lambda (p) (> p (point))) fields) (car fields)
+                     (user-error "No text field on this page")))))
+  (servo--use-control (servo--target-at-point)))
+
+(defun servo-submit ()
+  "Submit the form of the field at point, or press the button at point."
+  (interactive nil servo-mode)
+  (let ((target (servo--target-at-point)))
+    (cond ((not (hash-table-p target)) (user-error "No field or button here"))
+          ((equal (gethash "kind" target) "button") (servo--act target "click"))
+          (t (servo--act target "enter")))))
+
+;;; Help (C-h m)
+
+(declare-function evil-get-auxiliary-keymap "ext:evil-core")
+
+(defconst servo--help-topics
+  '(("Links" (servo-next-link servo-previous-link) "next / previous link")
+    (nil (servo-follow) "follow link, press button, fill in field")
+    (nil (servo-copy-url) "copy address of link or page")
+    ("Forms" (servo-edit-field) "type in this field, or the next one")
+    (nil (servo-submit) "submit form")
+    ("Pages" (servo) "open an address or search")
+    (nil (servo-back servo-forward) "back / forward")
+    (nil (servo-reload) "reload")
+    ("Elsewhere" (servo-eww) "open page in eww")
+    (nil (servo-open-externally) "open link or page in your desktop browser")
+    ("Quit" (quit-window) "hide this page")
+    (nil (servo-kill) "stop Servo and free its memory"))
+  "Lines of the mode help: (GROUP COMMANDS DESCRIPTION).")
+
+(defun servo--help-keymap ()
+  "Return the keymap whose keys apply to pages: Evil's, or the plain one."
+  (or (and (bound-and-true-p evil-mode)
+           (not (eq 'emacs (buffer-local-value
+                            'evil-state (or (get-buffer "*servo*") (current-buffer)))))
+           (evil-get-auxiliary-keymap servo-mode-map 'normal))
+      servo-mode-map))
+
+(defun servo--help-key (command keymap)
+  "Return a short name for the key that runs COMMAND in KEYMAP."
+  (let ((key (where-is-internal command (list keymap) t)))
+    (cond ((null key) (format "M-x %s" command))
+          ;; Vim users write "gr", not "g r".
+          ((and (not (eq keymap servo-mode-map))
+                (string-match-p "\\`[[:graph:]]\\( [[:graph:]]\\)+\\'" (key-description key)))
+           (string-replace " " "" (key-description key)))
+          ((equal (key-description key) "<backtab>") "S-TAB")
+          (t (key-description key)))))
+
+(defun servo--help ()
+  "Return the text shown for `servo-mode' by \\[describe-mode]."
+  (let ((keymap (servo--help-keymap)))
+    (concat
+     "Read web pages as text.\n\n"
+     (mapconcat
+      (pcase-lambda (`(,group ,commands ,description))
+        (format "%-10s %-13s %s" (or group "")
+                (mapconcat (lambda (c) (propertize (servo--help-key c keymap)
+                                                   'face 'help-key-binding))
+                           commands " / ")
+                description))
+      servo--help-topics "\n")
+     "\n\nMore: \\[describe-key] then a key explains that key.")))
+
+;; Evaluated each time help is shown, so it always matches the current keys.
+(put 'servo-mode 'function-documentation '(servo--help))
 
 (provide 'servo)
 ;;; servo.el ends here

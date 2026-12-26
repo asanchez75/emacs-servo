@@ -6,3 +6,5 @@ img,svg,video,picture,canvas,iframe,object,embed{display:none!important}
 /* Temporary measuring wrappers added by extract.js. */
 x-t,x-w{display:inline!important;margin:0!important;padding:0!important;border:0!important;position:static!important;float:none!important;transform:none!important;white-space:inherit!important}
 x-w.wide{display:inline-block!important;width:20px!important;height:20px!important;overflow:visible!important;vertical-align:top!important}
+/* Room for "[x]" and "(•)". */
+input[type=checkbox],input[type=radio]{width:30px!important;min-width:30px!important;height:20px!important}
