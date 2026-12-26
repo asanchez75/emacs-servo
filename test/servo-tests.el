@@ -289,5 +289,18 @@
     (evil-define-key* 'normal servo-mode-map "gr" #'servo-reload "gR" nil)
     (evil-mode -1)))
 
+(ert-deftest est-reload-retries-a-failed-first-load ()
+  (with-temp-buffer
+    (servo-mode)
+    (cl-letf* ((loaded nil)
+               ((symbol-function 'servo--load)
+                (lambda (url &rest _) (push url loaded))))
+      (should-error (servo-reload) :type 'user-error)
+      (setq servo--requested-url "http://a.test/")
+      (servo-reload)
+      (setq servo-url "http://b.test/")
+      (servo-reload)
+      (should (equal loaded '("http://b.test/" "http://a.test/"))))))
+
 (provide 'servo-tests)
 ;;; servo-tests.el ends here

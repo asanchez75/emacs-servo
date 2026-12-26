@@ -49,6 +49,11 @@
   "Never lay out a page narrower than this many columns."
   :type 'integer)
 
+(defcustom servo-chrome-sites '("landportal.org" "google.com")
+  "Sites, with their subdomains, shown through Chrome instead of Servo.
+See servo-chrome.el."
+  :type '(repeat string))
+
 (defface servo-link '((t :inherit link :underline t))
   "Face for links.  Underlined whatever the theme does with `link'.")
 
@@ -98,10 +103,33 @@
   "Non-nil if HEX, an address from /proc/net/tcp, is a loopback address."
   (member hex '("0100007F" "00000000000000000000000001000000")))
 
+(defvar servo--chrome nil "Non-nil if the current page is shown through Chrome.")
+(declare-function servo-chrome--open "servo-chrome")
+(declare-function servo-chrome--script "servo-chrome")
+(declare-function servo-chrome--close "servo-chrome")
+
+(defun servo--chrome-site-p (url)
+  "Non-nil if URL belongs to one of `servo-chrome-sites'."
+  (and (string-match-p "\\`https?:" url)
+       (let ((host (downcase (or (url-host (url-generic-parse-url url)) ""))))
+         (cl-some (lambda (site) (or (equal host site) (string-suffix-p (concat "." site) host)))
+                  servo-chrome-sites))))
+
+(defconst servo--robot-check-titles
+  (concat "\\`\\(Just a moment\\|Un instant\\|Un momento\\|Um momento\\|"
+          "Nur einen Moment\\|Einen Moment\\)\\(\\.\\.\\.\\|…\\)\\'")
+  "Titles of Cloudflare's robot check, in several languages.")
+
+(defun servo--robot-check-p (title url)
+  "Non-nil if TITLE or URL shows that a page is a robot check."
+  (or (string-match-p servo--robot-check-titles (string-trim (or title "")))
+      (string-match-p "\\`https?://[^/]*\\.google\\.[^/]+/sorry/" (or url ""))))
+
 (defun servo-kill ()
-  "Stop the Servo process."
+  "Stop the Servo process, and close the tab used in Chrome."
   (interactive)
   (cl-incf servo--generation)
+  (when (featurep 'servo-chrome) (servo-chrome--close))
   (let ((process servo--process))
     ;; Forget the process first, so that its sentinel stays quiet.
     (setq servo--process nil servo--session nil)
@@ -202,7 +230,14 @@ On failure call ON-ERROR with a message, or show the message."
 
 (defun servo--script (script callback &rest args)
   "Run SCRIPT in the page with ARGS and call CALLBACK with its value."
-  (servo--command "/execute/sync" `(:script ,script :args ,(vconcat args)) callback))
+  (servo--run script args callback))
+
+(defun servo--run (script args callback &optional on-error)
+  "Run SCRIPT in the page with the list ARGS and call CALLBACK with its value.
+ON-ERROR is as for `servo--request'."
+  (if servo--chrome (servo-chrome--script script args callback on-error)
+    (servo--command "/execute/sync" `(:script ,script :args ,(vconcat args))
+                    callback on-error)))
 
 (defun servo--later (seconds function)
   "Call FUNCTION after SECONDS unless a newer operation has started."
@@ -245,6 +280,7 @@ Give up at DEADLINE.  Refuse to go on if the port is not loopback-only."
 ;;; Page state
 
 (defvar-local servo-url nil "Address of the page shown.")
+(defvar-local servo--requested-url nil "Last address asked for, loaded or not.")
 (defvar-local servo--title "")
 (defvar-local servo--columns nil "Width used for the current layout.")
 (defvar-local servo--links nil
@@ -296,32 +332,37 @@ If the address changes afterwards, this goes into the history.")
 (defun servo--load (url &optional item)
   "Load URL, then move point to ITEM, or to the address fragment."
   (cl-incf servo--generation)
-  (with-current-buffer (servo--buffer) (setq servo--origin nil))
+  (with-current-buffer (servo--buffer)
+    (setq servo--origin nil
+          servo--requested-url url))
   (servo--set-busy (format "Loading %s" url))
-  (servo--with-session
-   (lambda ()
-     (servo--resize
-      (lambda ()
-        (servo--command
-         "/url" `(:url ,url)
-         (lambda (_)
-           (servo--settle (+ (float-time) servo-max-wait) nil
-                          (lambda (state)
-                            (servo--extract
-                             item
-                             (lambda ()
-                               (servo--watch
-                                state servo-watch-delays))))))))))))
+  (let ((show (lambda (&rest _)
+                (servo--settle (+ (float-time) servo-max-wait) nil
+                               (lambda (state)
+                                 (servo--extract
+                                  item
+                                  (lambda ()
+                                    (servo--watch state servo-watch-delays))))))))
+    (if (setq servo--chrome (servo--chrome-site-p url))
+        (progn
+          (require 'servo-chrome)
+          (servo--resize (lambda () (servo-chrome--open url show))))
+      (servo--with-session
+       (lambda ()
+         (servo--resize
+          (lambda () (servo--command "/url" `(:url ,url) show))))))))
 
 (defun servo--resize (callback)
-  "Give Servo's window the width of the Emacs window, then call CALLBACK."
-  (let ((columns (servo--wanted-columns)))
-    (servo--command
-     "/window/rect" `(:width ,(* columns servo--cell-width) :height 1000)
-     (lambda (_)
-       (with-current-buffer (servo--buffer)
-         (setq servo--columns columns))
-       (funcall callback)))))
+  "Give the page the width of the Emacs window, then call CALLBACK."
+  (let* ((columns (servo--wanted-columns))
+         (done (lambda (_)
+                 (with-current-buffer (servo--buffer)
+                   (setq servo--columns columns))
+                 (funcall callback))))
+    ;; In Chrome the width is applied while measuring; see servo-chrome.el.
+    (if servo--chrome (funcall done nil)
+      (servo--command
+       "/window/rect" `(:width ,(* columns servo--cell-width) :height 1000) done))))
 
 (defun servo--settle (deadline previous callback)
   "Call CALLBACK with the state once the page stops changing, or at DEADLINE.
@@ -346,8 +387,8 @@ PREVIOUS is the last observed state."
     (servo--later
      (car delays)
      (lambda ()
-       (servo--command
-        "/execute/sync" `(:script ,servo--state-script :args [])
+       (servo--run
+        servo--state-script nil
         (lambda (new)
           (cond ((equal new state) (servo--watch state (cdr delays)))
                 ;; Never redraw under a selection or a search.
@@ -396,6 +437,8 @@ address asks for.  Finally call THEN."
            (servo--goto-item (if (consp item) (car item) item)
                              (if (consp item) (cdr item) 3))))
        (servo--set-busy nil)
+       (when (servo--robot-check-p (gethash "title" page) (gethash "url" page))
+         (message "This site wants a robot check that Servo cannot pass.  Press C to use Chrome"))
        (when then (funcall then))))))
 
 (defun servo--goto-item (item &optional lines)
@@ -581,10 +624,20 @@ then honours `font-lock-face'; without Font Lock only `face' works."
   (servo-follow))
 
 (defun servo-reload ()
-  "Load the current page again."
+  "Load the current page again, or retry the first one if it never appeared."
   (interactive nil servo-mode)
-  (servo--load (or servo-url (user-error "No page to reload"))
+  (servo--load (or servo-url servo--requested-url
+                   (user-error "No page to reload"))
                (servo--item-at-point)))
+
+(defun servo-use-chrome ()
+  "Show this page through Chrome, and its site from now on in this session."
+  (interactive nil servo-mode)
+  (unless (string-match-p "\\`https?:" (or servo-url ""))
+    (user-error "Only web pages can be shown through Chrome"))
+  (unless (servo--chrome-site-p servo-url)
+    (push (downcase (url-host (url-generic-parse-url servo-url))) servo-chrome-sites))
+  (servo-reload))
 
 (defun servo-back ()
   "Go back one page."
@@ -672,7 +725,7 @@ then honours `font-lock-face'; without Font Lock only `face' works."
   "Lay out the page in BUFFER again if its window width changed."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
-      (when (and servo-url servo--session (get-buffer-window buffer t)
+      (when (and servo-url (or servo--chrome servo--session) (get-buffer-window buffer t)
                  (/= (servo--wanted-columns) (or servo--columns 0)))
         (if servo--busy
             ;; Try again once the running operation is over.
@@ -687,7 +740,8 @@ then honours `font-lock-face'; without Font Lock only `face' works."
   "Return the header line."
   (replace-regexp-in-string
    "%" "%%"
-   (concat " " (if servo--busy (concat "[" servo--busy "…] ") "")
+   (concat " " (if servo--chrome "[Chrome] " "")
+           (if servo--busy (concat "[" servo--busy "…] ") "")
            (propertize (or servo--title "") 'face 'bold)
            (if servo-url (concat "  " (servo--clean servo-url)) ""))
    t t))
@@ -710,6 +764,7 @@ then honours `font-lock-face'; without Font Lock only `face' works."
   "r" #'servo-forward
   "w" #'servo-copy-url
   "E" #'servo-eww
+  "C" #'servo-use-chrome
   "&" #'servo-open-externally
   "K" #'servo-kill)
 
@@ -731,6 +786,7 @@ then honours `font-lock-face'; without Font Lock only `face' works."
                     "gr" #'servo-reload
                     "yu" #'servo-copy-url
                     "E" #'servo-eww
+                    "C" #'servo-use-chrome
                     "&" #'servo-open-externally
                     "q" #'quit-window
                     "K" #'servo-kill))
@@ -834,6 +890,9 @@ If THEN is non-nil, call it on success instead of refreshing."
     (pcase (gethash "kind" control)
       ;; History t: what is typed in forms is never recorded.
       ("text" (servo--set-field control (read-string prompt (gethash "value" control) t)))
+      ;; browser-gt writes the code it runs to Chrome's console.
+      ((and "password" (guard servo--chrome))
+       (user-error "Type passwords in the Chrome window itself"))
       ("password" (servo--set-field control (read-passwd prompt)))
       ("area" (string-edit prompt (gethash "value" control)
                            (lambda (text) (servo--set-field control text))
@@ -882,7 +941,8 @@ If THEN is non-nil, call it on success instead of refreshing."
     ("Pages" (servo) "open an address or search")
     (nil (servo-back servo-forward) "back / forward")
     (nil (servo-reload) "reload")
-    ("Elsewhere" (servo-eww) "open page in eww")
+    ("Elsewhere" (servo-use-chrome) "show this site through Chrome")
+    (nil (servo-eww) "open page in eww")
     (nil (servo-open-externally) "open link or page in your desktop browser")
     ("Quit" (quit-window) "hide this page")
     (nil (servo-kill) "stop Servo and free its memory"))

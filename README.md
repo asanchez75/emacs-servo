@@ -33,12 +33,13 @@ Run `M-x servo` and type an address or a search.
 | `g` | Reload |
 | `w` | Copy address of link or page |
 | `E` | Open page in eww |
+| `C` | Show this site through Chrome (see below) |
 | `&` | Open link or page in the desktop browser |
 | `q` / `K` | Hide the buffer / stop Servo |
 
 With Evil, normal state keeps its movement keys and uses these instead:
 `RET`, `TAB`, `S-TAB`, `i`, `s`, `H` / `L` back / forward, `o` open, `gr` reload,
-`yu` copy address, and `E`, `&`, `q`, `K` as above.
+`yu` copy address, and `E`, `C`, `&`, `q`, `K` as above.
 
 `C-h m` on a page lists the keys that apply to your setup.
 
@@ -48,6 +49,35 @@ Fields appear as `[text]`, `[ ]`, `( )` and `[choice ▾]`, buttons as `[Send]`.
 in the minibuffer, or in a separate buffer for large text areas. If a form has a single
 text field, as search boxes do, it is submitted at once; otherwise press its button or `s`.
 What you type is not kept in the minibuffer history, and passwords are never shown.
+
+## Sites that refuse Servo
+
+Some sites show Servo a robot check it cannot pass. Those in `servo-chrome-sites`
+(landportal.org and google.com by default), and any page where you press `C`, are
+shown through a tab of a real Chrome instead. The header line then says `[Chrome]`.
+If the site wants a robot check, pass it in the Chrome window; the page then appears
+in Emacs. No code runs in the page while the check is showing.
+
+This uses [browser-gt](https://github.com/dmgerman/browser-gt), unmodified, and the
+`websocket` package. Tested with browser-gt commit `1a949f2`:
+
+1. `git clone https://github.com/dmgerman/browser-gt` next to this directory.
+2. Start Chrome with its own profile: `google-chrome --user-data-dir="$HOME/.config/chrome-emacs"`.
+3. In `chrome://extensions`, turn on Developer mode, choose "Load unpacked" and pick
+   `browser-gt/extension/build/chrome`.
+4. Open the extension's Details and turn on "Allow User Scripts".
+5. The first time Emacs reads a tab, Chrome asks: choose "Allow this tab".
+
+Good to know:
+
+- Do not load the extension in your everyday profile: Emacs could then read your tabs.
+- browser-gt has no password. `servo-chrome.el` makes it refuse connections from web
+  pages, but other programs on this machine can still connect.
+- Any web page can ask the extension to start an Org capture or eww in Emacs, so
+  those are off. Set `servo-chrome-allow-browser-actions` to `t` before loading to
+  use them. Handlers you register yourself can be reached by pages in the same way.
+- Type passwords in the Chrome window; Emacs refuses to send them this way.
+- Closing the tab, or `K`, means allowing the next tab again.
 
 ## How it works
 
@@ -77,3 +107,5 @@ web features, so some sites will not work: use `E` or `&` for those.
 ## Tests
 
     emacs -Q --batch -L . -l test/servo-tests.el -f ert-run-tests-batch-and-exit
+    emacs -Q --batch -L . -L test -L DIR-OF-WEBSOCKET -l test/servo-chrome-tests.el \
+      --eval '(ert-run-tests-batch-and-exit "^sct-")'      # needs Node and Chrome
