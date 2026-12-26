@@ -342,5 +342,22 @@
     (servo-reload) (est--wait)
     (est--find "A framed paragraph")))
 
+;;; Animations
+
+(defun est--cpu-seconds ()
+  "Return the processor time that Servo has used."
+  (let ((attributes (process-attributes (process-id servo--process))))
+    (float-time (alist-get 'time attributes))))
+
+(ert-deftest est-animations-end-at-once-and-leave-servo-idle ()
+  (est--with-page "animation.html"
+    (est--find "blinking") (est--find "faded in")
+    (sleep-for 1)
+    (let ((before (est--cpu-seconds)) used)
+      (sleep-for 2)
+      (setq used (- (est--cpu-seconds) before))
+      (message "Servo used %.2f s in 2 s" used)
+      (should (< used 0.5)))))
+
 (provide 'servo-tests)
 ;;; servo-tests.el ends here

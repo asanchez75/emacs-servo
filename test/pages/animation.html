@@ -1,0 +1,15 @@
+<!doctype html><title>Animation</title>
+<style>
+@keyframes blink { to { opacity: .5 } }
+@keyframes appear { from { opacity: 0 } to { opacity: 1 } }
+.cursor, .after::after { animation: blink 1s infinite }
+.after::after { content: "after" }
+.appear { opacity: 0; animation: appear 60s 30s forwards }
+</style>
+<p class="cursor">blinking</p>
+<p class="after">before </p>
+<p class="appear">faded in</p>
+<script>
+// Long enough for the cost of drawing it again and again to show.
+for (let i = 0; i < 1500; i++) document.body.append(Object.assign(document.createElement('p'), {textContent: 'Paragraph ' + i}));
+</script>

@@ -3,5 +3,8 @@
 *,*::before,*::after{font-family:"Liberation Mono","DejaVu Sans Mono",monospace!important;font-size:16.663px!important;line-height:20px!important;letter-spacing:0!important;word-spacing:0!important;text-indent:0!important}
 sub,sup{vertical-align:baseline!important;position:static!important}
 img,svg,video,picture,canvas,iframe,object,embed{display:none!important}
+/* Text cannot move, but Servo would redraw an endless animation all the time, using two
+   processor cores.  Go to the end at once; with 0s, Servo forgets the end state. */
+*,*::before,*::after{animation-duration:1ms!important;animation-delay:0s!important;animation-iteration-count:1!important;transition:none!important}
 /* While snapshot.js reads the styles, no element has a box; see there. */
 html[x-cells-measure] body,html[x-cells-measure] body *{display:contents!important}
