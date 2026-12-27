@@ -192,7 +192,7 @@ web features, so some sites will not work: use `E` or `&` for those.
 
 ## Releases
 
-Set `Version:` in `servo.el`, commit, and push a tag of the same name (`v0.2.0`). GitHub
+Set `Version:` in `servo.el`, commit, and push a tag of the same name (`v0.2.1`). GitHub
 then runs `install.sh` and `package.sh`, tests the package on a clean system, and prepares
 a draft release for you to publish. To try it here: `./install.sh && ./package.sh`.
 
