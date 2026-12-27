@@ -61,7 +61,8 @@ With Evil, normal state keeps its movement keys and uses these instead:
 
 ## Forms
 
-Fields appear as `[text]`, `[ ]`, `( )` and `[choice ▾]`, buttons as `[Send]`. You type
+Fields appear as `[text]`, `[ ]`, `( )` and `[choice ▾]`, buttons as `[Send]`, or
+`[·]` if the page gives them no name, as with the arrows of some menus. You type
 in the minibuffer, or in a separate buffer for large text areas. If a form has a single
 text field, as search boxes do, it is submitted at once; otherwise press its button or `s`.
 What you type is not kept in the minibuffer history, and passwords are never shown.

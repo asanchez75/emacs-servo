@@ -441,5 +441,19 @@
     ;; Not the style sheet inside the button.
     (est--find "[Speak]") (should (equal (gethash "label" (servo--target-at-point)) "Speak"))))
 
+(ert-deftest est-buttons-without-a-name ()
+  "They show a dot, never text from outside them, and the menu stays in order."
+  (est--with-page "menu.html"
+    (let ((menu (lambda ()
+                  (mapcar (lambda (line) (string-trim-right (truncate-string-to-width line 29)))
+                          (split-string (buffer-substring-no-properties (point-min) (point-max)) "\n")))))
+      (should (equal (seq-take (seq-remove #'string-empty-p (funcall menu)) 5)
+                     '("  Getting Started [·]" "   Introduction" "   Concepts [·]" "   Glossary" "  Deployment [·]")))
+      (est--find "Indexing") (est--find "Body text")
+      ;; Without a size or a picture there is nothing to see in a browser either.
+      (est--find "BeforeAfter") (est--find "[·] Drawn")
+      (est--find "Concepts") (search-forward "[") (servo-follow) (est--await "Documents")
+      (should (member "  Deployment [·]" (funcall menu))))))
+
 (provide 'servo-tests)
 ;;; servo-tests.el ends here

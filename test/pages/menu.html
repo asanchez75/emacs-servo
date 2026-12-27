@@ -1,0 +1,19 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Menu page</title><style>
+body{margin:0}
+.columns{display:flex}
+nav{flex:0 0 300px}
+ul{list-style:none;margin:0 0 0 12px;padding:0}
+nav>ul{margin-left:24px}
+.toggle{position:absolute;width:1.35em;height:1.35em;margin-left:-1.35em;padding:0;border:none;background:transparent}
+li:not(.open)>ul{display:none}
+.nothing{padding:0;border:none}
+</style></head><body><div class="columns"><nav><ul>
+<li class="open"><button class="toggle"></button><span>Getting Started</span><ul>
+<li><a href="grid.html">Introduction</a></li>
+<li><button class="toggle" onclick="this.parentElement.classList.toggle('open')"></button><span>Concepts</span><ul>
+<li><a href="grid.html">Documents</a></li></ul></li>
+<li><a href="grid.html">Glossary</a></li></ul></li>
+<li><button class="toggle"></button><a href="grid.html">Deployment</a></li>
+</ul></nav><main><h1>Indexing</h1><p>Body text</p>
+<p>Before<button class="nothing"></button>After</p>
+<p><button class="nothing"><svg width="9" height="9"></svg></button> Drawn</p></main></div></body></html>

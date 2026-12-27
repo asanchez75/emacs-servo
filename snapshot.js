@@ -10,11 +10,10 @@ const root = document.documentElement, base = location.href.split('#')[0];
 const nodes = [], links = [], kept = [], indexOf = new Map();
 const clean = s => (s || '').replace(/\s+/g, ' ').trim();
 // The text inside an element, even if hidden, but not that of its scripts and styles.
-const words = e => {
-  const walk = document.createTreeWalker(e, NodeFilter.SHOW_TEXT), found = [];
-  while (walk.nextNode()) if (!walk.currentNode.parentElement.closest('style, script, template, noscript')) found.push(walk.currentNode.data);
-  return clean(found.join(''));
-};
+// Goes through the children itself: a TreeWalker of Servo leaves an element without any.
+const texts = n => n.nodeType === 3 ? n.data :
+      /^(style|script|template|noscript)$/.test(n.localName) ? '' : Array.from(n.childNodes, texts).join('');
+const words = e => clean(texts(e));
 
 // Form controls ------------------------------------------------------------
 
@@ -172,6 +171,11 @@ while (todo.length) {
   }
   while (inside.length) todo.push(inside.pop());
 }
+// Whether a browser would show something of an element without text.
+const drawn = e => {
+  const r = e.getBoundingClientRect();
+  return r.width > 0 && r.height > 0 || !!e.querySelector('svg, img, picture, canvas');
+};
 // Links and buttons showing only an icon get their description instead.
 for (const {index, e, seen, visible} of shows) {
   if (seen || !visible) continue;
@@ -179,6 +183,8 @@ for (const {index, e, seen, visible} of shows) {
   const text = clean(e.getAttribute('aria-label') || e.title || (image && (image.alt || image.textContent)) || words(e))
         .replace(/ *[[(].*[\])]$/, '');       // drop "[Alt+Shift+f]"
   if (text) nodes[index][2].label = text.length > 24 ? text.slice(0, 23) + '\u2026' : text;
+  // A button that nothing names, such as the arrow of a menu, can still be pressed.
+  else if (nodes[index][2].button && drawn(e)) nodes[index][2].label = '\u00b7';
 }
 
 // 2. Read the styles.  Browsers report finished sizes such as "382px" for an element
