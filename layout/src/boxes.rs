@@ -5,7 +5,7 @@
 
 use crate::css::{self, Axis, Expressions, Rgb};
 use crate::snapshot::{Css, Node as Source, Snapshot, Traits};
-use crate::text::{Collector, Look, Piece, TextLine, WhiteSpace, width};
+use crate::text::{LONGEST_UNBROKEN, Collector, Look, Piece, TextLine, WhiteSpace, width};
 use serde_json::Value;
 use taffy::prelude::*;
 use taffy::style::{Float, Overflow, Position};
@@ -39,7 +39,8 @@ pub enum Kind {
     /// A block, flex or grid container.
     Container,
     /// Lines of words and inline boxes; the latter are the children.
-    Text { pieces: Vec<Piece>, align: TextAlign, lines: Vec<TextLine> },
+    /// Words longer than `longest` may be cut to make the box narrower.
+    Text { pieces: Vec<Piece>, align: TextAlign, longest: u16, lines: Vec<TextLine> },
     /// A form control, drawn as wide as it is laid out.
     Control { index: usize, natural: u16 },
 }
@@ -274,6 +275,14 @@ impl Builder<'_> {
         let mut run = Run::default();
         self.contents_of(i, node, &mut run, inner, matches!(mode, Display::Flex | Display::Grid));
         self.flush(&mut run, node, inner.align);
+        if let [table] = self.nodes[node].children[..]
+            && self.is_table_part(self.nodes[table].source)
+            && self.nodes[table].frame != [false; 4]
+        {
+            // The element is the table, but was made a block: its lines are those of the cells.
+            self.nodes[node].frame = [false; 4];
+            self.nodes[node].style.border = Rect::zero();
+        }
         Some(node)
     }
 
@@ -333,8 +342,25 @@ impl Builder<'_> {
 
     /// Put the contents of element `i` into `parent`, inline content going through `run`.
     fn contents_of(&mut self, i: usize, parent: usize, run: &mut Run, context: Context, items: bool) {
-        for child in std::mem::take(&mut self.contents[i]) {
-            self.content(child, parent, run, context, items);
+        let children = std::mem::take(&mut self.contents[i]);
+        let mut rest = &children[..];
+        while let Some((&child, others)) = rest.split_first() {
+            // Flex and grid items are never parts of a table.
+            let parts = if items { 0 } else { self.table_parts(rest) };
+            if parts == 0 {
+                self.content(child, parent, run, context, items);
+                rest = others;
+                continue;
+            }
+            let table = self.missing_table(&rest[..parts], context);
+            if self.css(i).get("display") == "inline" {
+                run.words.inline_box(run.boxes.len(), child);
+                run.boxes.push(table);
+            } else {
+                self.flush(run, parent, context.align);
+                self.nodes[parent].children.push(table);
+            }
+            rest = &rest[parts..];
         }
     }
 
@@ -431,7 +457,7 @@ impl Builder<'_> {
             return;
         }
         let source = words.pieces[0].source;
-        let kind = Kind::Text { pieces: words.pieces, align, lines: Vec::new() };
+        let kind = Kind::Text { pieces: words.pieces, align, longest: LONGEST_UNBROKEN, lines: Vec::new() };
         let mut node = Node::new(kind, Style { display: Display::Block, ..Style::default() }, source);
         node.children = boxes;
         let node = self.push(node);
@@ -524,24 +550,102 @@ impl Builder<'_> {
 
     // Tables ---------------------------------------------------------------
 
-    /// Taffy has no tables, but a table is a grid whose cells know their place.
+    /// How many of `children`, from the first on, are parts of a table, such as rows, and
+    /// the blanks between them.
+    fn table_parts(&self, children: &[usize]) -> usize {
+        let mut parts = 0;
+        for (n, &child) in children.iter().enumerate() {
+            if self.is_table_part(child) {
+                parts = n + 1;
+            } else if !self.is_blank(child) {
+                break;
+            }
+        }
+        if children.first().is_some_and(|&first| self.is_table_part(first)) { parts } else { 0 }
+    }
+
+    fn is_table_part(&self, i: usize) -> bool {
+        let css = self.css(i);
+        css.get("display").starts_with("table-")
+            && !matches!(css.get("position"), "absolute" | "fixed")
+            && matches!(css.get("float"), "" | "none")
+    }
+
+    fn is_row_group(&self, i: usize) -> bool {
+        matches!(self.css(i).get("display"), "table-header-group" | "table-row-group" | "table-footer-group")
+    }
+
+    fn is_blank(&self, i: usize) -> bool {
+        matches!(&self.page.nodes[i], Source::Text(_, text) if text.trim().is_empty())
+    }
+
     fn table(&mut self, i: usize, css: &Css, traits: &Traits, outer: Context) -> usize {
         let context = self.enter(css, traits, outer);
         let table = self.framed(i, css, Display::Grid, traits, outer);
-        let (mut captions, mut head, mut body, mut foot) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        // Row groups may come in any order in the source.
-        for child in std::mem::take(&mut self.contents[i]) {
-            match self.css(child).get("display") {
-                "table-caption" => captions.push(child),
-                "table-header-group" => head.append(&mut std::mem::take(&mut self.contents[child])),
-                "table-footer-group" => foot.append(&mut std::mem::take(&mut self.contents[child])),
-                "table-row-group" => body.append(&mut std::mem::take(&mut self.contents[child])),
-                "table-column-group" | "table-column" => {}
-                _ => body.push(child),
+        let children = std::mem::take(&mut self.contents[i]);
+        self.fill_table(table, &children, context);
+        table
+    }
+
+    /// CSS puts a table around `parts` that are in none.  Pages rely on it, for instance
+    /// those that make the table itself a block, so that it can scroll.
+    fn missing_table(&mut self, parts: &[usize], context: Context) -> usize {
+        let style = css::style(default_css(), Display::Grid, context.main_axis, &mut self.expressions);
+        let table = self.push(Node::new(Kind::Container, style, parts[0]));
+        self.fill_table(table, parts, context);
+        table
+    }
+
+    /// The rows among `children` of a table or row group: each with its element, if it has
+    /// one, and its cells.  Neighbouring cells outside a row share one.
+    fn rows(&mut self, children: &[usize]) -> Vec<(Option<usize>, Vec<usize>)> {
+        let mut rows: Vec<(Option<usize>, Vec<usize>)> = Vec::new();
+        let mut loose = false;
+        for &child in children {
+            if self.is_blank(child) {
+                continue;
             }
+            let display = self.css(child).get("display");
+            let (is_row, is_cell) = (display == "table-row", display == "table-cell");
+            if is_row {
+                rows.push((Some(child), std::mem::take(&mut self.contents[child])));
+            } else if let Some((_, cells)) = rows.last_mut().filter(|_| loose && is_cell) {
+                cells.push(child);
+            } else {
+                rows.push((None, vec![child]));
+            }
+            loose = is_cell;
         }
-        let is_blank = |b: &Self, i: usize| matches!(&b.page.nodes[i], Source::Text(_, t) if t.trim().is_empty());
-        let rows: Vec<usize> = head.into_iter().chain(body).chain(foot).filter(|&r| !is_blank(self, r)).collect();
+        rows
+    }
+
+    /// Taffy has no tables, but a table is a grid whose cells know their place.
+    fn fill_table(&mut self, table: usize, children: &[usize], context: Context) {
+        let (mut captions, mut head, mut body, mut foot) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let mut loose = Vec::new();
+        // Row groups may come in any order in the source.
+        for &child in children {
+            if self.is_row_group(child) {
+                // Rows outside a group stay in order with those of the groups.
+                body.append(&mut self.rows(&std::mem::take(&mut loose)));
+            }
+            let group = match self.css(child).get("display") {
+                "table-header-group" => &mut head,
+                "table-footer-group" => &mut foot,
+                "table-row-group" => &mut body,
+                other => {
+                    match other {
+                        "table-caption" => captions.push(child),
+                        "table-column-group" | "table-column" => {}
+                        _ => loose.push(child),
+                    }
+                    continue;
+                }
+            };
+            let contents = std::mem::take(&mut self.contents[child]);
+            group.append(&mut self.rows(&contents));
+        }
+        body.append(&mut self.rows(&loose));
 
         let mut row = 1i16;
         let mut items: Vec<(usize, i16, i16, [u16; 2])> = Vec::new();
@@ -557,18 +661,15 @@ impl Builder<'_> {
             }
         }
         let mut padded = true;
-        for source in rows {
+        for (source, cells) in head.into_iter().chain(body).chain(foot) {
             // A row's own background, link and alignment reach its cells.
-            let (cells, inner) = match &self.page.nodes[source] {
-                Source::Element(_, _, t) if self.css(source).get("display") == "table-row" => {
-                    let css = self.css(source).clone();
-                    (std::mem::take(&mut self.contents[source]), self.enter(&css, t, context))
-                }
-                _ => (vec![source], context),
+            let inner = match source.map(|source| (self.css(source), &self.page.nodes[source])) {
+                Some((css, Source::Element(_, _, t))) => self.enter(css, t, context),
+                _ => context,
             };
             let mut column = 0usize;
             for cell in cells {
-                if is_blank(self, cell) || row >= i16::MAX - 1 {
+                if self.is_blank(cell) || row >= i16::MAX - 1 {
                     continue;
                 }
                 let page = self.page;
@@ -656,7 +757,6 @@ impl Builder<'_> {
         style.grid_template_rows = Default::default();
         style.grid_template_areas = None;
         style.gap = Size { width: LengthPercentage::length(if padded || framed { 0.0 } else { 1.0 }), height: zero() };
-        table
     }
 }
 

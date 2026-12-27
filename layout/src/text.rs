@@ -8,7 +8,9 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 /// Labels and long words are cut when a box has to be narrower than this, in cells.
-const LONGEST_UNBROKEN: u16 = 30;
+pub const LONGEST_UNBROKEN: u16 = 30;
+/// The same for a table that does not fit otherwise.
+pub const LEAST_UNBROKEN: u16 = 8;
 
 pub fn width(text: &str) -> u16 {
     text.width().min(u16::MAX as usize) as u16
@@ -230,16 +232,16 @@ fn span(pieces: &[Piece]) -> u16 {
     })
 }
 
-/// The narrowest width at which nothing has to be cut that need not be.
-pub fn min_content(pieces: &[Piece]) -> u16 {
+/// The narrowest width at which nothing has to be cut but what is longer than `longest`.
+pub fn min_content(pieces: &[Piece], longest: u16) -> u16 {
     units(pieces)
         .map(|unit| {
             let unit = &pieces[unit];
             match span(unit) {
-                w if w <= LONGEST_UNBROKEN && !unit[1..].iter().any(|p| p.yields) => w,
+                w if w <= longest && !unit[1..].iter().any(|p| p.yields) => w,
                 _ => unit
                     .iter()
-                    .map(|p| if matches!(p.content, Content::Word { .. }) { p.width.min(LONGEST_UNBROKEN) } else { p.width })
+                    .map(|p| if matches!(p.content, Content::Word { .. }) { p.width.min(longest) } else { p.width })
                     .max()
                     .unwrap_or(0),
             }
@@ -367,7 +369,7 @@ mod tests {
     #[test]
     fn wide_characters() {
         assert_eq!(lines("日本語テ", WhiteSpace::Normal, 5.0), ["日本", "語テ"]);
-        assert_eq!(min_content(&collect("日本語", WhiteSpace::Normal)), 2);
+        assert_eq!(min_content(&collect("日本語", WhiteSpace::Normal), LONGEST_UNBROKEN), 2);
     }
 
     #[test]
@@ -379,9 +381,10 @@ mod tests {
     #[test]
     fn no_wrap_unless_there_is_no_room() {
         assert_eq!(lines("one two", WhiteSpace::NoWrap, 5.0), ["one", "two"]);
-        assert_eq!(min_content(&collect("one two", WhiteSpace::NoWrap)), 3);
-        assert_eq!(min_content(&collect("one two", WhiteSpace::Label)), 7);
-        assert_eq!(min_content(&collect(&"word ".repeat(20), WhiteSpace::Label)), 4);
+        assert_eq!(min_content(&collect("one two", WhiteSpace::NoWrap), LONGEST_UNBROKEN), 3);
+        assert_eq!(min_content(&collect("one two", WhiteSpace::Label), LONGEST_UNBROKEN), 7);
+        assert_eq!(min_content(&collect("one considerable", WhiteSpace::Normal), LEAST_UNBROKEN), 8);
+        assert_eq!(min_content(&collect(&"word ".repeat(20), WhiteSpace::Label), LONGEST_UNBROKEN), 4);
     }
 
     #[test]

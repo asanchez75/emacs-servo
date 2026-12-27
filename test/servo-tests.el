@@ -455,5 +455,16 @@
       (est--find "Concepts") (search-forward "[") (servo-follow) (est--await "Documents")
       (should (member "  Deployment [·]" (funcall menu))))))
 
+;;; Tables
+
+(ert-deftest est-tables-that-scroll-are-tables ()
+  "Many sites make a table a block, so that it can scroll."
+  (est--with-page "table.html"
+    (est--find "Above")
+    (dolist (row '("│ +File +│ BPW +│" "│ model\\.gguf │ 9\\.21 │" "│ other\\.gguf │ 8\\.50 │"))
+      (should (re-search-forward row nil t)))
+    (est--find "Below")
+    (est--find "model.gguf") (servo-follow) (est--wait) (est--find "HEADER")))
+
 (provide 'servo-tests)
 ;;; servo-tests.el ends here

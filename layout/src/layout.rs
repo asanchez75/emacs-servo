@@ -38,6 +38,9 @@ impl Boxes {
         if self.uncover() {
             self.place(columns);
         }
+        if self.squeeze_tables() {
+            self.place(columns);
+        }
     }
 
     /// Reverse the order of what is in a box that is turned upside down.  Pages do this to
@@ -389,6 +392,52 @@ impl Boxes {
         fits
     }
 
+    /// A table is never narrower than its contents, and a browser lets one scroll that is
+    /// wider than its place.  Here the rest would be out of sight or over the neighbours, so
+    /// cut its long words earlier, but no more than needed.  Return whether there were any.
+    fn squeeze_tables(&mut self) -> bool {
+        let mut wide = Vec::new();
+        for node in &self.nodes {
+            let around = &node.layout;
+            let edges = [around.padding.left, around.padding.right, around.border.left, around.border.right];
+            let room = around.size.width - edges.iter().sum::<f32>();
+            let is_wide = |&c: &usize| self.nodes[c].style.item_is_table && self.nodes[c].layout.size.width > room + 0.5;
+            wide.extend(node.children.iter().copied().filter(is_wide).map(|table| (table, room)));
+        }
+        if wide.is_empty() {
+            return false;
+        }
+        self.forget();
+        for &(table, room) in &wide {
+            let (mut inside, mut at) = (vec![table], 0);
+            while let Some(&i) = inside.get(at) {
+                inside.extend(&self.nodes[i].children);
+                at += 1;
+            }
+            // The greatest length with which it fits, or else the least.
+            let (mut fits, mut exceeds) = (text::LEAST_UNBROKEN, text::LONGEST_UNBROKEN);
+            while exceeds - fits > 1 {
+                let middle = fits.midpoint(exceeds);
+                self.cut_words(&inside, middle);
+                let width = self.content_size(table, AvailableSpace::MinContent).width;
+                *(if width <= room { &mut fits } else { &mut exceeds }) = middle;
+            }
+            self.cut_words(&inside, fits);
+        }
+        true
+    }
+
+    /// Let words longer than `most` be cut in the boxes `inside`.
+    fn cut_words(&mut self, inside: &[usize], most: u16) {
+        for &i in inside {
+            let node = &mut self.nodes[i];
+            node.cache.clear();
+            if let Kind::Text { longest, .. } = &mut node.kind {
+                *longest = most;
+            }
+        }
+    }
+
     /// The size that a box takes by itself.
     fn content_size(&mut self, index: usize, width: AvailableSpace) -> Size<f32> {
         let inputs = LayoutInput {
@@ -475,8 +524,8 @@ impl Boxes {
     fn compute_text(&mut self, id: NodeId, inputs: LayoutInput, floats: Option<&mut BlockContext<'_>>) -> LayoutOutput {
         let boxes = self.node(id).children.clone();
         // Taken out while the inline boxes are laid out, and put back at the end.
-        let Kind::Text { pieces, align, .. } = &mut self.node_mut(id).kind else { return LayoutOutput::HIDDEN };
-        let (mut pieces, align) = (std::mem::take(pieces), *align);
+        let Kind::Text { pieces, align, longest, .. } = &mut self.node_mut(id).kind else { return LayoutOutput::HIDDEN };
+        let (mut pieces, align, longest) = (std::mem::take(pieces), *align, *longest);
 
         let known = inputs.known_dimensions.width;
         let available = match (known, inputs.available_space.width) {
@@ -495,7 +544,7 @@ impl Boxes {
         let heights: Vec<f32> = sizes.iter().map(|s| s.height).collect();
         // A box that shrinks to fit has at least room for its longest word.
         let available = match known {
-            None if available.is_finite() => available.max(text::min_content(&pieces) as f32),
+            None if available.is_finite() => available.max(text::min_content(&pieces, longest) as f32),
             _ => available,
         };
         let slot = |y: f32, height: f32, after: Option<usize>| match &floats {

@@ -136,6 +136,90 @@ fn tables_are_as_wide_as_their_words() {
     assert_eq!(page.draw(40, Frames::Page), "considerable width");
 }
 
+/// Put rows of framed cells into `parent`, with blanks between them as in a source.
+fn rows_of_cells(page: &mut Page, parent: i64, rows: &[&[&str]]) {
+    for texts in rows {
+        page.text(parent, "\n  ");
+        let row = page.element(parent, json!({"display": "table-row"}), json!({}));
+        for text in *texts {
+            page.text(row, "\n    ");
+            page.block(row, bordered(json!({"display": "table-cell"})), text);
+        }
+    }
+    page.text(parent, "\n");
+}
+
+#[test]
+fn a_table_made_a_block_is_still_a_table() {
+    let draw = |display: &str, css: Value| {
+        let mut page = Page::new(json!({}));
+        page.block(0, json!({}), "before");
+        let mut css = css;
+        css["display"] = json!(display);
+        let table = page.element(0, css, json!({}));
+        page.text(table, "\n");
+        // The head comes first wherever it is in the source.
+        let body = page.element(table, json!({"display": "table-row-group"}), json!({}));
+        rows_of_cells(&mut page, body, &[&["a.gguf", "9.21"], &["b.gguf", "8.50"]]);
+        page.text(table, "\n");
+        let head = page.element(table, json!({"display": "table-header-group"}), json!({}));
+        rows_of_cells(&mut page, head, &[&["File", "BPW"]]);
+        page.block(0, json!({}), "after");
+        page.draw(40, Frames::Page)
+    };
+    let expected = "before\n┌──────┬────┐\n│File  │BPW │\n├──────┼────┤\n│a.gguf│9.21│\n├──────┼────┤\n│b.gguf│8.50│\n└──────┴────┘\nafter";
+    assert_eq!(draw("table", json!({})), expected);
+    assert_eq!(draw("", json!({"overflowX": "auto", "width": "fit-content", "maxWidth": "100%"})), expected);
+    // Its own frame is that of the cells, as for any table.
+    let scrolling = json!({"overflowX": "auto", "width": "fit-content", "maxWidth": "100%"});
+    assert_eq!(draw("", bordered(scrolling)), expected);
+}
+
+#[test]
+fn tables_cut_long_words_rather_than_leave_their_place() {
+    let draw = |columns: u16| {
+        let mut page = Page::new(json!({}));
+        let around = page.element(0, json!({"overflowX": "hidden", "overflowY": "hidden"}), json!({}));
+        let table = page.element(around, json!({"display": "table"}), json!({}));
+        rows_of_cells(&mut page, table, &[&["a-file-with-a-long-name.gguf", "9.21", "31 GB"]]);
+        page.draw(columns, Frames::Page)
+    };
+    let wide = "┌────────────────────────────┬────┬─────┐\n│a-file-with-a-long-name.gguf│9.21│31 GB│\n└────────────────────────────┴────┴─────┘";
+    assert_eq!(draw(41), wide);
+    let narrow = "┌───────────────────┬────┬──┐\n│a-file-with-a-long-│9.21│31│\n│name.gguf          │    │GB│\n└───────────────────┴────┴──┘";
+    assert_eq!(draw(29), narrow);
+}
+
+#[test]
+fn table_parts_without_a_table() {
+    let cell = || json!({"display": "table-cell"});
+    // Cells that follow each other share a row, whether or not they are in a table.
+    for display in ["", "table", "table-row-group"] {
+        let mut page = Page::new(json!({}));
+        let holder = page.element(0, json!({"display": display}), json!({}));
+        page.block(holder, cell(), "one");
+        page.text(holder, " ");
+        page.block(holder, cell(), "two");
+        assert_eq!(page.draw(40, Frames::Page), "one two", "in {display:?}");
+    }
+    // Text ends a table, and is not part of it.
+    let mut page = Page::new(json!({}));
+    page.text(0, "text");
+    page.block(0, cell(), "one");
+    page.block(0, cell(), "two");
+    page.text(0, "more text");
+    page.block(0, cell(), "three");
+    assert_eq!(page.draw(40, Frames::Page), "text\none two\nmore text\nthree");
+    // Within a line, the table is in the line.
+    let mut page = Page::new(json!({}));
+    page.text(0, "text ");
+    let span = page.element(0, json!({"display": "inline"}), json!({}));
+    page.block(span, cell(), "one");
+    page.block(span, cell(), "two");
+    page.text(0, " more");
+    assert_eq!(page.draw(40, Frames::Page), "text one two more");
+}
+
 #[test]
 fn text_flows_around_floats() {
     let mut page = Page::new(json!({}));
