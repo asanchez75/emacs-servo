@@ -15,19 +15,21 @@ Servo also needs a few system libraries and a monospace font. On Debian and Ubun
 
 **Ready to use:** unpack `emacs-servo-VERSION-linux-x86_64.tar.gz` from the
 [releases](https://github.com/asanchez75/emacs-servo/releases). It contains Servo and
-everything else; nothing is downloaded or compiled.
+everything else; nothing is downloaded or compiled. Add the unpacked directory to
+`load-path` and call `(require 'servo)` in your init file.
 
-**From source:** needs `curl`, a C compiler and [Rust](https://rustup.rs) 1.88+.
-
-    ./install.sh          # downloads Servo 0.9.0 (47 MB), checks its SHA-256,
-                          # and builds the layout program
-
-Then add the directory to your init file:
+**From source:** needs `git`, `curl`, a C compiler and [Rust](https://rustup.rs) 1.88+.
+With [straight.el](https://github.com/radian-software/straight.el), add this to your init file:
 
 ```elisp
-(add-to-list 'load-path "~/path/to/emacs-servo")
-(autoload 'servo "servo" nil t)
+(straight-use-package
+ '(servo :type git :host github :repo "asanchez75/emacs-servo"
+         :files (:defaults "*.js" "*.css" "vendor")
+         :pre-build ("./install.sh")))
 ```
+
+The first start takes a little longer: `install.sh` downloads Servo 0.9.0 (47 MB), checks
+its SHA-256, and builds the layout program. It runs again when the package is rebuilt.
 
 Run `M-x servo` and type an address or a search.
 
@@ -111,7 +113,8 @@ Chrome only for the sites listed.
 This uses [browser-gt](https://github.com/dmgerman/browser-gt), unmodified, and the
 `websocket` package. Tested with browser-gt commit `1a949f2`:
 
-1. `git clone https://github.com/dmgerman/browser-gt` next to this directory.
+1. `git clone https://github.com/dmgerman/browser-gt`, and set
+   `servo-chrome-browser-gt-directory` to the directory it creates.
 2. Start Chrome with its own profile: `google-chrome --user-data-dir="$HOME/.config/chrome-emacs"`.
 3. In `chrome://extensions`, turn on Developer mode, choose "Load unpacked" and pick
    `browser-gt/extension/build/chrome`.
