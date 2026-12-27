@@ -38,9 +38,6 @@ impl Boxes {
         if self.uncover() {
             self.place(columns);
         }
-        if self.squeeze_tables() {
-            self.place(columns);
-        }
     }
 
     /// Reverse the order of what is in a box that is turned upside down.  Pages do this to
@@ -207,7 +204,7 @@ impl Boxes {
                 todo.extend(&self.nodes[i].children);
             }
         }
-        self.nodes.iter_mut().for_each(|node| { node.cache.clear(); });
+        self.nodes.iter_mut().for_each(Node::forget);
     }
 
     /// Remove the vertical spacing inside flex container `bar` if one line can hold it all.
@@ -234,7 +231,7 @@ impl Boxes {
             for (&i, old) in inside.iter().zip(before) {
                 let node = &mut self.nodes[i];
                 (node.style.size.height, node.style.min_size.height, node.style.margin, node.style.padding) = old;
-                node.cache.clear();
+                node.forget();
             }
         }
         flat
@@ -293,7 +290,7 @@ impl Boxes {
             let line = if least_by_contents || most_by_contents { measure(AvailableSpace::MaxContent) } else { 0.0 };
 
             let node = &mut self.nodes[i];
-            node.cache.clear();
+            node.forget();
             node.style.size.width = size_cells.map_or(size, |n| Dimension::length(n.max(word)));
             node.style.max_size.width = max_cells.map_or(max, |n| LengthPercentageAuto::length(n.max(word)));
             if [size_cells, max_cells].into_iter().flatten().any(|n| word > n) {
@@ -306,12 +303,13 @@ impl Boxes {
                 node.style.max_size.width = LengthPercentageAuto::length(line);
             }
         }
+        self.forget();
     }
 
     /// Forget the results of `place`, before doing it again.
     fn forget(&mut self) {
         for node in &mut self.nodes {
-            node.cache.clear();
+            node.forget();
             node.hoisted.clear();
         }
     }
@@ -360,7 +358,7 @@ impl Boxes {
             any |= fits;
             let style = &mut self.nodes[i].style;
             (style.size.width, style.max_size.width) = if fits { (size, max) } else { grown };
-            self.nodes[i].cache.clear();
+            self.nodes[i].forget();
         }
         self.forget();
         any
@@ -382,7 +380,7 @@ impl Boxes {
                 wrapped.push(i);
             }
         }
-        let clear = |nodes: &mut Vec<Node>| inside.iter().for_each(|&i| { nodes[i].cache.clear(); });
+        let clear = |nodes: &mut Vec<Node>| inside.iter().for_each(|&i| nodes[i].forget());
         clear(&mut self.nodes);
         let fits = self.content_size(top, AvailableSpace::MinContent).width <= width;
         if !fits {
@@ -390,52 +388,6 @@ impl Boxes {
             clear(&mut self.nodes);
         }
         fits
-    }
-
-    /// A table is never narrower than its contents, and a browser lets one scroll that is
-    /// wider than its place.  Here the rest would be out of sight or over the neighbours, so
-    /// cut its long words earlier, but no more than needed.  Return whether there were any.
-    fn squeeze_tables(&mut self) -> bool {
-        let mut wide = Vec::new();
-        for node in &self.nodes {
-            let around = &node.layout;
-            let edges = [around.padding.left, around.padding.right, around.border.left, around.border.right];
-            let room = around.size.width - edges.iter().sum::<f32>();
-            let is_wide = |&c: &usize| self.nodes[c].style.item_is_table && self.nodes[c].layout.size.width > room + 0.5;
-            wide.extend(node.children.iter().copied().filter(is_wide).map(|table| (table, room)));
-        }
-        if wide.is_empty() {
-            return false;
-        }
-        self.forget();
-        for &(table, room) in &wide {
-            let (mut inside, mut at) = (vec![table], 0);
-            while let Some(&i) = inside.get(at) {
-                inside.extend(&self.nodes[i].children);
-                at += 1;
-            }
-            // The greatest length with which it fits, or else the least.
-            let (mut fits, mut exceeds) = (text::LEAST_UNBROKEN, text::LONGEST_UNBROKEN);
-            while exceeds - fits > 1 {
-                let middle = fits.midpoint(exceeds);
-                self.cut_words(&inside, middle);
-                let width = self.content_size(table, AvailableSpace::MinContent).width;
-                *(if width <= room { &mut fits } else { &mut exceeds }) = middle;
-            }
-            self.cut_words(&inside, fits);
-        }
-        true
-    }
-
-    /// Let words longer than `most` be cut in the boxes `inside`.
-    fn cut_words(&mut self, inside: &[usize], most: u16) {
-        for &i in inside {
-            let node = &mut self.nodes[i];
-            node.cache.clear();
-            if let Kind::Text { longest, .. } = &mut node.kind {
-                *longest = most;
-            }
-        }
     }
 
     /// The size that a box takes by itself.
@@ -493,23 +445,80 @@ impl Boxes {
         })
     }
 
-    /// Unlike a grid, a table is never narrower than its contents.
+    /// Unlike a grid, a table is never narrower than its contents.  Where it has less room
+    /// than its longest words need, these are cut earlier, but no more than it takes.
+    /// A table inside another goes by the limit of the outer one, whose width counts.
     fn compute_table(&mut self, id: NodeId, inputs: LayoutInput) -> LayoutOutput {
-        let style = &mut self.node_mut(id).style;
+        if let Some(limit) = self.longest {
+            let least = self.least_width(id, limit);
+            return self.compute_table_of(id, inputs, least);
+        }
+        let width = match (inputs.known_dimensions.width, inputs.available_space.width) {
+            (Some(width), _) | (None, AvailableSpace::Definite(width)) => width,
+            (None, AvailableSpace::MaxContent) => f32::INFINITY,
+            (None, AvailableSpace::MinContent) => 0.0,
+        };
+        // The greatest limit with which it fits, or else the least.
+        let (mut fits, mut exceeds) = (text::LEAST_UNBROKEN, text::LONGEST_UNBROKEN);
+        if self.least_width(id, exceeds) <= width {
+            fits = exceeds;
+        } else if self.least_width(id, fits) <= width {
+            while exceeds - fits > 1 {
+                let middle = fits.midpoint(exceeds);
+                *(if self.least_width(id, middle) <= width { &mut fits } else { &mut exceeds }) = middle;
+            }
+        }
+        let least = self.least_width(id, fits);
+        self.limit_words(id, fits);
+        let output = self.compute_table_of(id, inputs, least);
+        self.longest = None;
+        output
+    }
+
+    /// The least width of a table if words longer than `limit` may be cut.
+    fn least_width(&mut self, id: NodeId, limit: u16) -> f32 {
+        if let Some(&(_, width)) = self.node(id).least.iter().find(|(tried, _)| *tried == limit) {
+            return width;
+        }
+        let around = self.longest;
+        self.limit_words(id, limit);
         // Its own width does not count for this measurement.
-        let width = std::mem::replace(&mut style.size.width, Dimension::auto());
+        let width = std::mem::replace(&mut self.node_mut(id).style.size.width, Dimension::auto());
         let least = compute_grid_layout(
             self,
             id,
             LayoutInput {
                 known_dimensions: Size::NONE,
+                parent_size: Size::NONE,
                 available_space: Size { width: AvailableSpace::MinContent, height: AvailableSpace::MaxContent },
+                sizing_mode: SizingMode::InherentSize,
+                axis: RequestedAxis::Both,
                 run_mode: RunMode::ComputeSize,
-                ..inputs
+                ..LayoutInput::HIDDEN
             },
         );
         self.node_mut(id).style.size.width = width;
-        let least = least.size.width;
+        self.node_mut(id).least.push((limit, least.size.width));
+        self.longest = around;
+        least.size.width
+    }
+
+    /// Set the limit for the words in a table, and forget results found with another one.
+    fn limit_words(&mut self, id: NodeId, limit: u16) {
+        self.longest = Some(limit);
+        if self.node_mut(id).cached_for.replace(limit) == Some(limit) {
+            return;
+        }
+        let mut inside = self.node(id).children.clone();
+        while let Some(i) = inside.pop() {
+            let node = &mut self.nodes[i];
+            node.cache.clear();
+            node.cached_for = Some(limit);
+            inside.extend(&node.children);
+        }
+    }
+
+    fn compute_table_of(&mut self, id: NodeId, inputs: LayoutInput, least: f32) -> LayoutOutput {
         if inputs.known_dimensions.width.is_none_or(|w| w >= least) {
             let output = compute_grid_layout(self, id, inputs);
             if output.size.width >= least {
@@ -524,8 +533,9 @@ impl Boxes {
     fn compute_text(&mut self, id: NodeId, inputs: LayoutInput, floats: Option<&mut BlockContext<'_>>) -> LayoutOutput {
         let boxes = self.node(id).children.clone();
         // Taken out while the inline boxes are laid out, and put back at the end.
-        let Kind::Text { pieces, align, longest, .. } = &mut self.node_mut(id).kind else { return LayoutOutput::HIDDEN };
-        let (mut pieces, align, longest) = (std::mem::take(pieces), *align, *longest);
+        let Kind::Text { pieces, align, .. } = &mut self.node_mut(id).kind else { return LayoutOutput::HIDDEN };
+        let (mut pieces, align) = (std::mem::take(pieces), *align);
+        let longest = self.longest.unwrap_or(text::LONGEST_UNBROKEN);
 
         let known = inputs.known_dimensions.width;
         let available = match (known, inputs.available_space.width) {

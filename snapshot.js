@@ -99,6 +99,12 @@ function generated(e, which) {
 }
 // Elements whose size decides about styles inside them (@container), by nesting level.
 const containers = [];
+// The directions in which an element hides none of its contents, though it is set to hide
+// what exceeds it.  There, what only our letters make too large has to be shown.
+const HIDES = /^(hidden|clip)$/, whole = new Map();
+const hidesNothing = (e, s) => [
+  HIDES.test(s.overflowX) && e.clientWidth > 0 && e.scrollWidth <= e.clientWidth && 'overflowX',
+  HIDES.test(s.overflowY) && e.clientHeight > 0 && e.scrollHeight <= e.clientHeight && 'overflowY'].filter(Boolean);
 const todo = [[document.body, -1, -1, 'block', 0]];
 const shows = [];       // For each link or button: [node index, element, whether text was seen in it].
 while (todo.length) {
@@ -118,6 +124,8 @@ while (todo.length) {
   nodes.push([parent, 0, traits]);
   kept.push([index, s, display, outer, level]);
   indexOf.set(n, index);
+  const fits = hidesNothing(n, s);
+  if (fits.length) whole.set(index, fits);
   if (name === 'br') { traits.br = true; continue; }
   if (name === 'hr') { traits.hr = true; continue; }
   if (/^(input|textarea|select)$/.test(name)) {
@@ -246,6 +254,8 @@ try {
         if (/flex/.test(display)) read(FLEX);
         if (/grid/.test(display)) read(GRID);
       }
+      // `auto` differs from `visible` in that floats stay inside, as they do here.
+      for (const p of whole.get(index) || []) if (css[p]) css[p] = 'auto';
       if (/flex/.test(outer)) read(FLEX_ITEM);
       if (/grid/.test(outer)) read(GRID_ITEM);
       const key = JSON.stringify(css);

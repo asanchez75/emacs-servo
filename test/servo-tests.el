@@ -466,5 +466,18 @@
     (est--find "Below")
     (est--find "model.gguf") (servo-follow) (est--wait) (est--find "HEADER")))
 
+;;; Hidden overflow
+
+(ert-deftest est-only-what-a-browser-hides-is-hidden ()
+  "What only our letters make too large for its box is shown."
+  (est--with-page "hidden.html"
+    (dolist (line '("^ *┌─+┐$" "^ *│name of a badge in a frame *│$" "^ *└─+┘$"))
+      (should (re-search-forward line nil t))
+      (forward-line 0))
+    (est--find "First line")
+    (should-not (save-excursion (search-forward "CUT-LINE" nil t)))
+    ;; The table scrolls in a browser, so that all its columns can be reached.
+    (est--find "column08") (est--find "8.88") (est--find "Below")))
+
 (provide 'servo-tests)
 ;;; servo-tests.el ends here

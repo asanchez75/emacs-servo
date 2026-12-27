@@ -5,7 +5,7 @@
 
 use crate::css::{self, Axis, Expressions, Rgb};
 use crate::snapshot::{Css, Node as Source, Snapshot, Traits};
-use crate::text::{LONGEST_UNBROKEN, Collector, Look, Piece, TextLine, WhiteSpace, width};
+use crate::text::{Collector, Look, Piece, TextLine, WhiteSpace, width};
 use serde_json::Value;
 use taffy::prelude::*;
 use taffy::style::{Float, Overflow, Position};
@@ -39,8 +39,7 @@ pub enum Kind {
     /// A block, flex or grid container.
     Container,
     /// Lines of words and inline boxes; the latter are the children.
-    /// Words longer than `longest` may be cut to make the box narrower.
-    Text { pieces: Vec<Piece>, align: TextAlign, longest: u16, lines: Vec<TextLine> },
+    Text { pieces: Vec<Piece>, align: TextAlign, lines: Vec<TextLine> },
     /// A form control, drawn as wide as it is laid out.
     Control { index: usize, natural: u16 },
 }
@@ -65,6 +64,10 @@ pub struct Node {
     /// Index of the snapshot node it comes from.
     pub source: usize,
     pub cache: Cache,
+    /// For a table: its least width for each limit tried for the length of words.
+    pub least: Vec<(u16, f32)>,
+    /// For a table: the limit that the caches of its contents are for.
+    pub cached_for: Option<u16>,
     pub unrounded: Layout,
     pub layout: Layout,
     pub hoisted: Vec<NodeId>,
@@ -86,16 +89,27 @@ impl Node {
             look: Look::default(),
             source,
             cache: Cache::new(),
+            least: Vec::new(),
+            cached_for: None,
             unrounded: Layout::with_order(0),
             layout: Layout::with_order(0),
             hoisted: Vec::new(),
         }
+    }
+
+    /// Forget its measurements, as after a change of its style or contents.
+    pub fn forget(&mut self) {
+        self.cache.clear();
+        self.least.clear();
+        self.cached_for = None;
     }
 }
 
 pub struct Boxes {
     pub nodes: Vec<Node>,
     pub root: usize,
+    /// While a table is laid out: words longer than this may be cut to make it narrower.
+    pub longest: Option<u16>,
     pub expressions: Expressions,
 }
 
@@ -200,7 +214,7 @@ pub fn build(page: &Snapshot, frames: Frames) -> Boxes {
     children.extend(body);
     children.append(&mut builder.after);
     builder.nodes[root].children = children;
-    Boxes { nodes: builder.nodes, root, expressions: builder.expressions }
+    Boxes { nodes: builder.nodes, root, longest: None, expressions: builder.expressions }
 }
 
 impl Builder<'_> {
@@ -457,7 +471,7 @@ impl Builder<'_> {
             return;
         }
         let source = words.pieces[0].source;
-        let kind = Kind::Text { pieces: words.pieces, align, longest: LONGEST_UNBROKEN, lines: Vec::new() };
+        let kind = Kind::Text { pieces: words.pieces, align, lines: Vec::new() };
         let mut node = Node::new(kind, Style { display: Display::Block, ..Style::default() }, source);
         node.children = boxes;
         let node = self.push(node);

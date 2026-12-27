@@ -191,6 +191,30 @@ fn tables_cut_long_words_rather_than_leave_their_place() {
 }
 
 #[test]
+fn tables_cut_words_before_they_push_their_neighbours_away() {
+    let draw = |columns: u16, nested: bool| {
+        let mut page = Page::new(json!({}));
+        let css = json!({"display": "grid", "gridTemplateColumns": "minmax(0px, 2fr) minmax(0px, 1fr)", "columnGap": "10px"});
+        let grid = page.element(0, css, json!({}));
+        let mut table = page.element(grid, json!({"display": "table"}), json!({}));
+        if nested {
+            let row = page.element(table, json!({"display": "table-row"}), json!({}));
+            let cell = page.element(row, json!({"display": "table-cell"}), json!({}));
+            table = page.element(cell, json!({"display": "table"}), json!({}));
+        }
+        rows_of_cells(&mut page, table, &[&["a-file-with-a-long-name.gguf", "9.21"]]);
+        page.block(grid, json!({}), "beside it");
+        page.draw(columns, Frames::Page)
+    };
+    let narrow = "┌─────────────┬────┐ beside it\n│a-file-with-a│9.21│\n│-long-name.gg│    │\n│uf           │    │\n└─────────────┴────┘";
+    assert_eq!(draw(31, false), narrow);
+    assert_eq!(draw(31, true), narrow);
+    // With enough room, the name stays whole.
+    assert!(draw(64, false).contains("│a-file-with-a-long-name.gguf"));
+    assert!(draw(64, true).contains("│a-file-with-a-long-name.gguf│9.21│"));
+}
+
+#[test]
 fn table_parts_without_a_table() {
     let cell = || json!({"display": "table-cell"});
     // Cells that follow each other share a row, whether or not they are in a table.

@@ -163,6 +163,8 @@ long words over several lines. Rows that say nothing new are left out.
 
 `snapshot.js` reads the styles while no element has a box, to get them as written. Styles
 that depend on the size of a container (`@container`) are read with that size held.
+A box that is set to hide what exceeds it counts as such only if it hides something in the
+browser, and not if just our larger letters do not fit.
 
 - The page is shown as soon as it is stable, then refreshed if scripts change it
   within a few seconds.
