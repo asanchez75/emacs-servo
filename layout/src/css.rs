@@ -337,6 +337,17 @@ fn tracks(css: &str, axis: Axis) -> String {
     (out + rest).replace("minmax(0px,", "minmax(auto,")
 }
 
+/// Heights are meant for smaller letters, so the height given for a row of a grid is only
+/// what it takes at least, as for boxes; see `style`.  One of zero hides the row on purpose.
+fn fit_text(track: &mut TrackSizingFunction, axis: Axis) {
+    let max = track.max.into_raw();
+    let nothing = [LengthPercentage::length(0.0), LengthPercentage::percent(0.0)].map(|zero| zero.into_raw());
+    if axis == Axis::Y && !track.max.is_intrinsic() && !track.max.is_fr() && !nothing.contains(&max) {
+        // Not `auto`, which a fixed maximum limits.
+        track.min = MinTrackSizingFunction::MIN_CONTENT;
+    }
+}
+
 type Template = (Vec<GridTemplateComponent<String>>, Vec<Vec<String>>);
 
 fn template(css: &str, axis: Axis) -> Template {
@@ -344,7 +355,15 @@ fn template(css: &str, axis: Axis) -> Template {
         return Default::default();
     }
     match GridTemplateTracks::<String, GridTemplateComponent<String>>::from_str(&tracks(css, axis)) {
-        Ok(parsed) => (parsed.tracks, parsed.line_names),
+        Ok(mut parsed) => {
+            for track in &mut parsed.tracks {
+                match track {
+                    GridTemplateComponent::Single(track) => fit_text(track, axis),
+                    GridTemplateComponent::Repeat(repeated) => repeated.tracks.iter_mut().for_each(|t| fit_text(t, axis)),
+                }
+            }
+            (parsed.tracks, parsed.line_names)
+        }
         Err(_) => Default::default(),
     }
 }
@@ -353,7 +372,9 @@ fn auto_tracks(css: &str, axis: Axis) -> Vec<TrackSizingFunction> {
     if matches!(css, "" | "auto") {
         return Vec::new();
     }
-    GridAutoTracks::from_str(&tracks(css, axis)).map(|t| t.0).unwrap_or_default()
+    let mut tracks = GridAutoTracks::from_str(&tracks(css, axis)).map(|t| t.0).unwrap_or_default();
+    tracks.iter_mut().for_each(|track| fit_text(track, axis));
+    tracks
 }
 
 /// Parse `grid-template-areas`: a quoted string for each row.

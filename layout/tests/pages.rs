@@ -83,6 +83,35 @@ fn columns_of_a_grid() {
 }
 
 #[test]
+fn rows_of_a_grid_are_at_least_as_high_as_their_text() {
+    // A page as high as the window, whose main part takes the rest above a footer.
+    for rows in ["100%", "minmax(0px, 100%)", "50% 50%", "20px", "repeat(2, 20px)", "none"] {
+        for basis in ["0%", "auto"] {
+            let mut page = Page::new(json!({"display": "flex", "flexDirection": "column", "minHeight": "80px"}));
+            let main = json!({"display": "grid", "gridTemplateRows": rows, "flexGrow": "1", "flexBasis": basis, "minHeight": "0px"});
+            let main = page.element(0, main, json!({}));
+            page.block(main, json!({}), &"some words ".repeat(8));
+            page.block(0, json!({}), "footer");
+            let drawn = page.draw(10, Frames::Page);
+            // An empty second row may leave a blank line.
+            let lines: Vec<&str> = drawn.lines().filter(|line| !line.is_empty()).collect();
+            assert_eq!(lines.join("\n"), "some words\n".repeat(8) + "footer", "{rows}, {basis}");
+        }
+    }
+    // Rows keep a height that is more than the text needs, and one of zero hides.
+    let draw = |rows: &str| {
+        let mut page = Page::new(json!({}));
+        let css = json!({"display": "grid", "gridTemplateRows": rows, "overflowX": "hidden", "overflowY": "hidden"});
+        let grid = page.element(0, css, json!({}));
+        page.block(grid, json!({"minHeight": "0px"}), "first");
+        page.block(grid, json!({"minHeight": "0px"}), "second");
+        page.draw(10, Frames::Page)
+    };
+    assert_eq!(draw("40px 20px"), "first\n\nsecond");
+    assert_eq!(draw("20px 0px"), "first");
+}
+
+#[test]
 fn flexible_items_share_the_room() {
     let mut page = Page::new(json!({}));
     let row = page.element(0, json!({"display": "flex", "justifyContent": "space-between"}), json!({}));
